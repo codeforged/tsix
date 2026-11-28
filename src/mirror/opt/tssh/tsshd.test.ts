@@ -150,3 +150,16 @@ describe("tsshd sesi (SEC-14)", () => {
         expect(lib.pty.free).toHaveBeenCalledWith(9);
     });
 });
+
+describe("tsshd start", () => {
+    it("bukan root → pesan jelas 'must be root', bukan 'Keys missing'", async () => {
+        const lib = makeLib();
+        lib.shell.whoami = vi.fn(async () => ({ uid: 1000, gid: 100, ruid: 1000, groups: [], username: "andri" }));
+        lib.fs = { readFile: vi.fn(async () => { throw new Error("Permission denied"); }) };
+        await new TSSHDaemon().execute(lib, []);
+        const out = lib.std.print.mock.calls.map((c: any[]) => c[0]).join("");
+        expect(out).toMatch(/must be root/);
+        expect(out).not.toMatch(/Keys missing/);
+        expect(lib.fs.readFile).not.toHaveBeenCalled();
+    });
+});

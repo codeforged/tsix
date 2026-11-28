@@ -51,12 +51,24 @@ export default class TSSHDaemon {
     }
     const port = args.length > 0 ? parseInt(args[0]) : 24;
 
+    // Private key host hanya bisa dibaca root, dan daemon menjalankan login
+    // untuk tiap sesi: tanpa root pesan "Keys missing" menyesatkan.
+    const { uid } = await lib.shell.whoami();
+    if (uid !== 0) {
+      await lib.std.print("tsshd: must be root (sudo /opt/tssh/tsshd)\n");
+      return;
+    }
+
     const keyDir = "/etc/keys/rsa";
     try {
       this.publicKey = (await lib.fs.readFile(`${keyDir}/id_rsa.pub`)) || "";
       this.privateKey = (await lib.fs.readFile(`${keyDir}/id_rsa`)) || "";
-    } catch (e) {
-      lib.std.print(`[tsshd] CRITICAL: Keys missing at ${keyDir}.\n`);
+    } catch (e: any) {
+      await lib.std.print(`[tsshd] CRITICAL: cannot read host keys in ${keyDir} (${e?.message ?? e}).\n`);
+      return;
+    }
+    if (!this.publicKey || !this.privateKey) {
+      await lib.std.print(`[tsshd] CRITICAL: host keys missing in ${keyDir}.\n`);
       return;
     }
 
