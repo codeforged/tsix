@@ -57,8 +57,14 @@ tsixnet2-<base32(networkSecret || SHA-256(networkSecret)[0:4])>
 ```
 
 Empat byte terakhir = checksum untuk menangkap salah ketik. App menerima bentuk yang
-sama lewat QR. Kode bergabung disimpan: node `/etc/mqtnl/networks/<networkId>.key`
-(0600 root); ESP `secrets.h` (`TSIX_NETWORK_CODE`); app di secure storage.
+sama lewat QR. Kode bergabung disimpan: node di `src/sysconfig.conf`,
+`[iface.<nama>] networkCode = tsixnet2-…` (berkas host 0600; driver dibuat kernel sebelum
+VFS tersedia, sama seperti kredensial broker SEC-21b); ESP `secrets.h`
+(`TSIX_NETWORK_CODE`); app di secure storage. Interface tanpa `networkCode` tetap MQTNL 1.x;
+`networkCode` yang tidak valid membuat interface tidak dinyalakan.
+
+State pengirim node (`instanceId` + blok counter, §5.1): `.mqtnl2-state/<device>.json` di
+direktori kerja TSIX (host, 0600, di-ignore git). Menghapus berkas ini aman (instanceId baru).
 
 ### 3.4 Topik
 
