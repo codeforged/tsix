@@ -1,0 +1,246 @@
+# Spesifikasi MQTNL2 (draf untuk review)
+
+> Status: **DRAF v0.1 (2026-11-28)**, belum diimplementasikan. Dokumen ini adalah
+> kontrak bersama untuk tiga implementasi: TSIX (driver `SimpleMQTNLDriver`),
+> firmware `tsixlib` (ESP8266/ESP32), dan app dashboard Flutter. Semua angka byte
+> di bawah **little-endian**, sama seperti format MQTNL 1.x.
+
+## 1. Tujuan
+
+| Tujuan | Lapisan |
+|---|---|
+| Node/device milik jaringan berbeda di broker yang sama tidak saling bertemu (tidak ada tabrakan nama) | Namespace (§3) |
+| Orang di broker yang tidak memegang kode bergabung tidak bisa membaca, menyuntik, mengubah, atau memutar ulang frame | AEAD jaringan + counter (§4–§6) |
+| Dua node bernama sama di **dalam** satu jaringan terdeteksi saat boot | `ADDR_PROBE` (§7) |
+| Paket sesi yang direkam tidak bisa diputar ulang oleh sesama anggota jaringan | Anti-replay sesi, SEC-09 (§8) |
+| PIN dashboard tidak bisa ditebak offline dari transkrip | Handshake dashboard v2, SEC-04 (§9) |
+
+**Bukan tujuan versi ini**: alamat kriptografis (SEC-21d). Format alamatnya sudah
+dicadangkan (§3.2) supaya bisa ditambahkan tanpa mengubah frame.
+
+## 2. Istilah
+
+- **Jaringan**: sekumpulan node TSIX, device ESP, dan app yang memegang `networkSecret` yang sama.
+- **Kode bergabung**: `networkSecret` dalam bentuk teks/QR (§3.3). Setara password jaringan.
+- **Instance**: satu "kehidupan" pengirim. ID acak 32-bit (`instanceId`) dibuat sekali dan
+  disimpan permanen (node: file; ESP: NVS/EEPROM). Mirip MAC address, tapi acak.
+- **Counter**: 64-bit, naik terus per `(alamat, instanceId)`, tidak pernah mundur.
+
+## 3. Jaringan, alamat, dan topik
+
+### 3.1 Turunan kunci
+
+```
+networkSecret : 32 byte acak (CSPRNG)
+networkId     = HKDF-SHA256(ikm = networkSecret, salt = "", info = "mqtnl2/network-id",   L = 16)
+networkKey    = HKDF-SHA256(ikm = networkSecret, salt = "", info = "mqtnl2/network-aead", L = 32)
+senderKey(src)= HKDF-SHA256(ikm = networkKey,    salt = "", info = "mqtnl2/sender/" || src, L = 32)
+```
+
+`networkId` ditulis base32 huruf kecil tanpa padding (26 karakter). Ia **bukan rahasia**.
+`senderKey` per alamat pengirim membuat nonce dua pengirim berbeda tidak pernah bertabrakan
+walaupun counter mereka sama.
+
+### 3.2 Alamat
+
+- Karakter: `[a-z0-9._-]`, panjang 1–31 (muat di buffer firmware `char[32]`).
+  Tidak boleh mengandung `+`, `#`, `/` (karakter topik MQTT).
+- `*` = broadcast. `localhost` = alias lokal, tidak pernah keluar ke broker.
+- **Dicadangkan untuk SEC-21d**: alamat 27 karakter yang diawali huruf tipe kunci
+  (`r`/`e`) + 26 karakter base32 = alamat kriptografis. Implementasi versi ini
+  memperlakukannya sebagai nama biasa.
+
+### 3.3 Kode bergabung
+
+```
+tsixnet2-<base32(networkSecret || SHA-256(networkSecret)[0:4])>
+```
+
+Empat byte terakhir = checksum untuk menangkap salah ketik. App menerima bentuk yang
+sama lewat QR. Kode bergabung disimpan: node `/etc/mqtnl/networks/<networkId>.key`
+(0600 root); ESP `secrets.h` (`TSIX_NETWORK_CODE`); app di secure storage.
+
+### 3.4 Topik
+
+```
+unicast   : mqtnl2/<networkId>/<alamat>
+broadcast : mqtnl2/<networkId>/*
+```
+
+Setiap interface subscribe **tepat dua** topik itu. Satu interface = satu jaringan.
+
+## 4. Format frame
+
+```
+offset  ukuran  field
+0       1       ver          = 0x02
+1       1       type         jenis frame (§4.1)
+2       1       fmt          0x00 = teks UTF-8, 0x01 = byte
+3       1       flags        bit0 = payload dienkripsi sesi (info saja), bit1 = forwarded,
+                             bit lain = 0 (penerima menolak bit tak dikenal)
+4       4       instanceId   pengirim
+8       8       counter      pengirim
+16      1       srcLen       1..31
+17      n       src
+.       1       dstLen       1..31
+.       m       dst
+.       2       srcPort
+.       2       dstPort
+.       2       fragCount    >= 1
+.       2       fragIndex    < fragCount
+.       4       totalSize    ukuran payload utuh (sebelum fragmentasi)
+.       ...     ciphertext   payload fragmen ini, dienkripsi networkKey
+akhir   16      tag          Poly1305
+```
+
+Overhead tetap: 16 + 1 + 1 + 4 + 2 + 2 + 4 + 16 = **46 byte + panjang dua alamat**.
+
+### 4.1 `type`
+
+| Nilai | Nama | Arti |
+|---|---|---|
+| 0x0A | DATA | data aplikasi (sama dengan `FLAG_DATA` 1.x) |
+| 0x01 / 0x02 | PING_REQUEST / PING_REPLY | sama dengan 1.x |
+| 0x03 / 0x04 | BROADCAST_PING / BROADCAST_REPLY | sama dengan 1.x |
+| 0x20 / 0x21 | ADDR_PROBE / ADDR_CONFLICT | §7 |
+
+Nilai lain → frame dibuang.
+
+### 4.2 `fmt` menggantikan prefix topik 1.x
+
+Di 1.x, JSON / Binary / Binfeo dibedakan lewat prefix topik dan magic byte. Di MQTNL2
+semuanya satu topik; `fmt` hanya memberi tahu penerima apakah payload diserahkan ke
+aplikasi sebagai string atau Buffer. Pin protokol per port (`ioctl 0x1002`) tetap ada
+di API, tapi hanya memilih `fmt` dan apakah driver mengenkripsi sesi.
+
+## 5. Enkripsi frame (lapisan jaringan)
+
+- Algoritma: **ChaCha20-Poly1305** (RFC 8439), kunci `senderKey(src)`.
+- **Nonce (12 byte)** = `instanceId (4) || counter (8)`.
+- **AAD** = topik MQTT (UTF-8) `|| 0x00 ||` seluruh header dari offset 0 sampai
+  sebelum ciphertext. Memindah frame ke topik lain, atau mengubah satu byte header,
+  membuat tag gagal.
+- Plaintext = payload fragmen apa adanya. Termasuk OTA: overhead ada di frame,
+  bukan di payload, jadi panjang payload OTA tetap persis.
+
+### 5.1 Counter dan persistensi
+
+- Counter naik 1 untuk **setiap frame** (termasuk tiap fragmen) dan tidak pernah dipakai dua kali.
+- Disimpan per blok: saat boot, pengirim membaca `counterBlock`, menulis `counterBlock + 1`
+  ke penyimpanan, dan memakai rentang `[counterBlock * 1024, (counterBlock + 1) * 1024)`.
+  Saat rentang habis, blok berikutnya ditulis dulu sebelum dipakai. Jadi flash ESP
+  ditulis sekali per 1024 frame, dan counter tidak pernah mundur setelah reboot.
+- Bila penyimpanan hilang (flash dihapus), device membuat **`instanceId` baru**; counter
+  mulai dari 0 lagi dengan aman, karena nonce memuat `instanceId`.
+
+### 5.2 Sumber acak
+
+`networkSecret`, `instanceId`, nonce sesi, dan kunci sesi **wajib** dari CSPRNG:
+Node `crypto.randomBytes`; ESP32 `esp_random()`; ESP8266 register RNG hardware
+(`RANDOM_REG32` / `os_random`) secara langsung, **bukan** `random()` Arduino (yang
+diam-diam pindah ke PRNG software begitu ada kode memanggil `randomSeed()`).
+
+## 6. Urutan pemrosesan frame masuk
+
+1. Panjang minimum, `ver == 0x02`, `type` dikenal, panjang alamat valid → kalau gagal: buang.
+2. Topik yang diterima harus `mqtnl2/<networkId-sendiri>/<dst>` dan cocok dengan field `dst`.
+3. Dekripsi + verifikasi tag dengan `senderKey(src)`. Gagal → buang, catat statistik
+   `dropAead`, kirim event sniffer `DROP` (§10).
+4. **Anti-replay jaringan**: jendela per `(src, instanceId)`: counter tertinggi + bitmap 64 frame
+   terakhir. Sudah terlihat atau lebih tua dari jendela → buang (`dropReplay`). Simpan jendela
+   untuk maksimal 4 `instanceId` terakhir per `src`, dan maksimal 1024 `src` (LRU).
+5. Filter alamat (unicast ke diri sendiri atau broadcast), lalu reassembly per
+   `(src, instanceId, srcPort, dstPort)`; fragmen kedaluwarsa setelah 30 detik.
+6. Lapisan sesi per port (SecurityAgent, §8) bila port punya kunci sesi.
+7. Ping / probe / dispatch ke aplikasi seperti 1.x.
+
+Frame yang gagal di langkah 1–4 tidak pernah menyentuh `protocolRegistry`, filter, atau
+aplikasi.
+
+## 7. Deteksi alamat ganda (`ADDR_PROBE`)
+
+- Saat interface naik, node mengirim `ADDR_PROBE` (broadcast, payload = alamat yang ingin
+  dipakai) 3 kali berjarak 1 detik.
+- Anggota yang **sudah** memakai alamat itu dengan `instanceId` berbeda membalas
+  `ADDR_CONFLICT` (unicast ke alamat itu, payload = `instanceId` pemilik).
+- Node yang menerima `ADDR_CONFLICT` tidak memakai alamat itu: interface tetap turun,
+  dan log/boot menampilkan peringatan dengan saran nama lain.
+- Device ESP melakukan hal yang sama sebelum mengirim data pertama.
+
+Karena semua frame diautentikasi `networkKey`, hanya anggota jaringan yang bisa memicu
+konflik. Ini mencegah tabrakan **tidak sengaja**; penyamaran **sengaja** oleh anggota
+jaringan baru tertutup oleh SEC-21d.
+
+## 8. Lapisan sesi v2 (SecurityAgent, SEC-09)
+
+Format wire **tidak berubah ukurannya**: `IV (12) || tag (16) || ciphertext`. Yang berubah:
+
+- IV tidak lagi acak penuh, melainkan `agentInstance (4) || counter (8)`. `agentInstance`
+  acak per objek agent (per sesi); counter naik per pesan.
+- Penerima menyimpan jendela anti-replay per `agentInstance` (counter tertinggi + bitmap 64)
+  dan menolak counter yang sudah terlihat. `securePacketIn*()` mengembalikan kegagalan untuk
+  replay, sama seperti kegagalan dekripsi.
+- Kunci sesi yang diturunkan per sesi (tssh, scp, tpkg, Lantana, dashboard) membuat rekaman
+  sesi lama tidak berlaku di sesi baru. Untuk kunci statis yang dipakai ulang lintas restart
+  (`netfsd --key`, PSK tunnel), replay **lintas restart oleh anggota jaringan** masih mungkin;
+  replay oleh orang luar sudah ditolak lapisan jaringan (§6 langkah 4). Ini batasan yang diterima.
+- API `SecurityAgent` tidak berubah; aplikasi tidak perlu diubah.
+
+## 9. Handshake dashboard v2 (SEC-04)
+
+Paket konfigurasi client (APK/URL + QR) berisi: kode bergabung, alamat server dashboard,
+`dashboardId` (acak, **bukan** turunan PIN), dan **fingerprint SHA-256 public key server
+dashboard**. PIN diberikan terpisah.
+
+```
+C → S  DASH2_HELLO     { dashboardId, clientNonce(16) }
+S → C  DASH2_CHALLENGE { serverPubKey, serverNonce(16),
+                         sig = RSA-PSS-SHA256(serverPriv, "DASH2|" + dashboardId + "|" + cN + "|" + sN) }
+C      verifikasi SHA-256(serverPubKey) == fingerprint terpin, lalu verifikasi sig
+C → S  DASH2_AUTH      { enc = RSA-OAEP-SHA256(serverPub, JSON{ pin, kc: 32 byte acak }) }
+S      batas percobaan per dashboardId; dekripsi; scrypt(pin, salt) == verifier?
+S → C  DASH2_OK        dienkripsi sessionKey
+sessionKey = HKDF-SHA256(ikm = kc, salt = cN || sN, info = "LANTANA-DASH2-SESSION", L = 32)
+```
+
+- Transkrip yang disadap tidak berisi apa pun yang bisa dipakai menguji tebakan PIN:
+  PIN hanya ada di dalam RSA-OAEP ke server yang kuncinya dipin.
+- Server menyimpan `{ salt, scrypt(pin) }`, bukan `SHA-256(pin)`.
+- Batas: 5 kegagalan per `dashboardId` per 15 menit, lalu jeda bertingkat; tidak
+  bergantung pada alamat pengirim.
+- `keyTag` 1.x dihapus.
+
+## 10. Sniffer (bitshark)
+
+Event `NET_SNIFF` mendapat field: `networkId`, `instanceId`, `counter`, `fmt`, `layer`
+(`wire` = ciphertext jaringan, `net` = setelah lapisan jaringan, `plain` = setelah sesi), dan
+event baru `NET_DROP` `{ reason: "aead" | "replay" | "foreign-network" | "malformed", src?, topic }`.
+Hak akses sniffer mengikuti SEC-34.
+
+## 11. Batasan ukuran (ESP)
+
+- Buffer MQTT `tsixlib`: 6144 byte. Frame terbesar ke device = 4096 (chunk OTA) + 46 + dua
+  alamat (≤ 62) = ≤ 4204 byte → aman.
+- Pengirim node memecah payload ke fragmen ≤ 32 KiB untuk node lain, dan ≤ 4 KiB bila tujuan
+  adalah device (ditandai di konfigurasi interface / daftar device Lantana).
+
+## 12. Migrasi
+
+- MQTNL 1.x (`mqtnl@1.0/1.1/1.2`) **tidak kompatibel** dua arah. Selama transisi, driver yang
+  menerima frame 1.x (bila masih subscribe untuk diagnosis) mencatat sekali per pengirim:
+  "frame MQTNL 1.x dari <alamat> diabaikan; perbarui ke mqtnl2".
+- Setelah TSIX, firmware, dan app semua pindah, kode 1.x dihapus (tidak ada jalur downgrade).
+
+## 13. Uji (vektor)
+
+Implementasi wajib lulus vektor uji yang sama (dibangkitkan oleh skrip referensi Node saat
+implementasi): turunan HKDF dari `networkSecret` tetap, encode/decode kode bergabung, satu
+frame DATA teks dan satu frame byte (hex lengkap), frame dengan tag dirusak, frame replay,
+dan transkrip handshake dashboard v2 dengan kunci uji.
+
+## 14. Pertanyaan terbuka (untuk pemilik)
+
+1. Lokasi source app Flutter dashboard (untuk §9 dan kode bergabung lewat QR).
+2. Tetap RSA-2048 untuk kunci server/node di versi ini (konsisten dengan tssh/tpkg), dan
+   Ed25519 baru di SEC-21d? (Saran: ya.)
+3. Format kode bergabung `tsixnet2-…` dan nama variabel `TSIX_NETWORK_CODE` di `secrets.h` oke?
