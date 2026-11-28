@@ -14,7 +14,9 @@ import { PermissionManager } from "./PermissionManager";
 import { Config } from "../common/Config";
 import { PortManager } from "./PortManager";
 import { SimpleMQTNLDriver, Mqtnl2Options } from "./devices/SimpleMQTNLDriver";
-import { decodeJoinCode, deriveNetwork } from "../common/mqtnl2/Mqtnl2Keys";
+import { deriveNetwork } from "../common/mqtnl2/Mqtnl2Keys";
+import { isValidAddress } from "../common/mqtnl2/Mqtnl2Frame";
+import { codeFsFromVfs, loadNetworkCode } from "../common/mqtnl2/NetworkCodeFile";
 import { SimpleMQTNLDriverTunnel } from "./devices/SimpleMQTNLDriverTunnel";
 import { TTYManager } from "./tty/TTYManager";
 import { TTYDevice } from "./devices/TTYDevice";
@@ -232,19 +234,29 @@ export class Kernel {
 
         // Initialize Network Interfaces
         if (cfg.network.interfaces) {
-            cfg.network.interfaces.forEach((iface) => {
-                // MQTNL2 (SEC-21c): interface dengan `networkCode` memakai namespace +
-                // AEAD jaringan. Kode yang tidak valid = interface TIDAK dinyalakan;
-                // jangan diam-diam turun ke MQTNL 1.x tanpa enkripsi jaringan.
+            for (const iface of cfg.network.interfaces) {
+                // MQTNL2 (SEC-21c): kode jaringan ada di VFS `/etc/mqtnl2/<iface>.code`
+                // (root 0600, lihat Mqtnl2NetworkFile.ts). Tidak ada = MQTNL 1.x.
+                // Kode/izin tidak valid = interface TIDAK dinyalakan; jangan diam-diam
+                // turun ke MQTNL 1.x tanpa enkripsi jaringan.
                 let mqtnl2: Mqtnl2Options | undefined;
-                if (iface.networkCode) {
-                    const decoded = decodeJoinCode(iface.networkCode);
-                    if ("error" in decoded) {
-                        this.bootLog(`Interface '${iface.deviceName}': networkCode tidak valid (${decoded.error}); interface dimatikan.`, false);
-                        return;
+                const loaded = this.rootFs
+                    ? await loadNetworkCode(codeFsFromVfs(this.rootFs), iface.deviceName).catch((e: any) => ({ status: "error" as const, reason: String(e?.message ?? e) }))
+                    : ({ status: "none" } as const);
+                if (loaded.status === "error") {
+                    this.bootLog(`Interface '${iface.deviceName}': ${loaded.reason}; interface dimatikan.`, false);
+                    continue;
+                }
+                if (loaded.status === "ok") {
+                    if (!isValidAddress(iface.address)) {
+                        this.bootLog(
+                            `Interface '${iface.deviceName}': alamat '${iface.address}' tidak sah untuk MQTNL2 (huruf kecil, angka, '.', '_', '-'); interface dimatikan.`,
+                            false,
+                        );
+                        continue;
                     }
                     mqtnl2 = {
-                        networkSecret: decoded.secret,
+                        networkSecret: loaded.secret,
                         stateFile: path.resolve(process.cwd(), ".mqtnl2-state", `${iface.deviceName}.json`),
                     };
                 }
@@ -265,7 +277,7 @@ export class Kernel {
                         true,
                     );
                 }
-            });
+            }
         }
 
         // Initialize Tunnel Interfaces (`[tunnel.*]`) — device yang membungkus paket

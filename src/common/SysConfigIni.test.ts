@@ -234,19 +234,15 @@ describe("SysConfigIni — kredensial broker di [iface.*] (SEC-21b)", () => {
     });
 });
 
-describe("SysConfigIni — networkCode MQTNL2 di [iface.*]", () => {
+describe("SysConfigIni — networkCode MQTNL2 TIDAK lagi di sysconfig (pindah ke VFS)", () => {
     const CODE = "tsixnet2-aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypwgdonfe";
     const WITH = BASE.replace("defaultPort = 1883\n", `defaultPort = 1883\nnetworkCode = ${CODE}\n`);
 
-    it("terbaca tanpa warning dan bertahan saat diformat ulang", () => {
+    it("baris lama memberi warning yang menunjuk tsix-net, dan tidak ikut ditulis ulang", () => {
         const { config, warnings } = parseSysConfigIni(WITH);
-        expect(warnings).toEqual([]);
-        expect(config.network.interfaces[0].networkCode).toBe(CODE);
-        const again = parseSysConfigIni(formatSysConfigIni(config)).config;
-        expect(again.network.interfaces[0].networkCode).toBe(CODE);
-    });
-
-    it("konfigurasi tanpa networkCode tetap tanpa key itu", () => {
-        expect(formatSysConfigIni(parseSysConfigIni(BASE).config)).not.toMatch(/^networkCode/m);
+        expect(warnings.join(" ")).toMatch(/tsix-net join/);
+        expect(warnings.join(" ")).toMatch(/\/etc\/mqtnl2/);
+        expect((config.network.interfaces[0] as any).networkCode).toBeUndefined();
+        expect(formatSysConfigIni(config)).not.toContain(CODE);
     });
 });

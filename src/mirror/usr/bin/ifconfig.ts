@@ -78,6 +78,24 @@ export class main implements IProgram {
       );
       await std.print(`   Total bind/connections: ${stats.binds}\n`);
 
+      // MQTNL2 (SEC-21c): lapisan jaringan terenkripsi. Tanpa ini = MQTNL 1.x.
+      const m2 = (iface as any).mqtnl2;
+      if (m2) {
+        const d = m2.drops || {};
+        const dropped = Object.values(d).reduce((a: number, b: any) => a + Number(b || 0), 0);
+        await std.print(`   Network:     🔒 MQTNL2 ${m2.networkId}\n`);
+        if (m2.addressConflict) {
+          await std.print(`   ⚠️  Address conflict: another node on this network uses '${iface.address}' — sending is disabled\n`);
+        }
+        await std.print(
+          `   Rejected:    ${dropped}` +
+            (dropped ? ` (${Object.entries(d).filter(([, v]) => v).map(([k, v]) => `${k} ${v}`).join(", ")})` : "") +
+            "\n",
+        );
+      } else if (!(stats as any).tunnel) {
+        await std.print(`   Network:     ⚠️  MQTNL 1.x (no network encryption — 'sudo tsix-net create')\n`);
+      }
+
       // Interface tunnel: tampilkan keadaan jalur supaya masalah "tidak sampai"
       // bisa dilokalisasi tanpa harus membaca log daemon.
       const tun = (stats as any).tunnel;

@@ -9,7 +9,10 @@ import * as path from "path";
 import * as readline from "readline/promises";
 import * as bcrypt from "bcryptjs";
 import type { SysConfig } from "../src/common/Config";
-import { createDefaultSysConfig, formatSysConfigIni, parseSysConfigIni } from "../src/common/SysConfigIni";
+import { createDefaultSysConfig, parseSysConfigIni } from "../src/common/SysConfigIni";
+import { writeSysConfig } from "./lib/sysconfig-file";
+import { codeFsFromVfs, mqtnl2AddressProblem, saveNetworkCode } from "../src/common/mqtnl2/NetworkCodeFile";
+import { decodeJoinCode, deriveNetwork, encodeJoinCode, generateNetworkSecret } from "../src/common/mqtnl2/Mqtnl2Keys";
 
 /**
  * INSTALL AGENT (Fresh Install TSIX)
@@ -43,6 +46,8 @@ interface InstallOptions {
   force: boolean;
   interactive: boolean;
   writeConfig: boolean;
+  /** MQTNL2: "" = tanya (interaktif) / lewati (non-interaktif), "new" = buat, selain itu = kode bergabung. */
+  network: string;
 }
 
 const MIRROR_ROOT = path.resolve(__dirname, "../src/mirror");
@@ -65,6 +70,7 @@ function parseArgs(argv: string[]): InstallOptions {
     force: false,
     interactive: true,
     writeConfig: true,
+    network: "",
   };
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
@@ -72,6 +78,8 @@ function parseArgs(argv: string[]): InstallOptions {
     else if (a === "--force") opts.force = true;
     else if (a === "--defaults") opts.interactive = false;
     else if (a === "--no-config") opts.writeConfig = false;
+    else if (a === "--new-network") opts.network = "new";
+    else if (a === "--network-code") opts.network = argv[++i] || "";
     else if (a === "--help" || a === "-h") {
       console.log(`Usage: npm run tsix:install -- [options]
 
@@ -79,6 +87,8 @@ function parseArgs(argv: string[]): InstallOptions {
   --force        Overwrite an existing database (backed up automatically; development mode only)
   --defaults     Non-interactive: use all default values
   --no-config    Skip writing src/sysconfig.conf
+  --new-network          Create a new MQTNL2 network (non-interactive)
+  --network-code <code>  Join an existing MQTNL2 network (code from 'tsix-net show')
 
 Mode is detected automatically:
   development  src/mirror/ exists      -> a new database is created from it
@@ -163,22 +173,8 @@ function loadConfig(): SysConfig {
  * tetap milik admin sampai dihapus sendiri.
  */
 function saveConfig(cfg: SysConfig): void {
-  // Pastikan folder src/ ada (bisa saja belum ada sebelum instalasi pertama)
-  fs.mkdirSync(path.dirname(CONFIG_PATH), { recursive: true });
-  const header =
-    "src/sysconfig.conf — konfigurasi node TSIX (key-value, gaya /etc/fstab.conf).\n" +
-    "Aturan nilai: \"teks\" = string, a, b = array, true/false = boolean, 0o755 = oktal.\n" +
-    "Pemilih backend root: kernel.rootType = bkfs | host (lihat wiki/Virtual-File-System.md).";
-  fs.writeFileSync(CONFIG_PATH, formatSysConfigIni(cfg, header), "utf8");
-  // Password broker tersimpan di file ini → hanya pemilik yang boleh membaca
-  // (SEC-21b). Di Windows chmod tidak berpengaruh; tetap dicoba.
-  if (cfg.network.interfaces.some((i) => i.password)) {
-    try {
-      fs.chmodSync(CONFIG_PATH, 0o600);
-    } catch (_) {
-      /* abaikan: FS host tidak mendukung mode Unix */
-    }
-  }
+  // Password broker / kode jaringan → berkas 0600 (SEC-21b/SEC-21c).
+  writeSysConfig(CONFIG_PATH, cfg);
   console.log(`[INSTALL] Konfigurasi ditulis ke: ${CONFIG_PATH}`);
 }
 
@@ -299,6 +295,13 @@ async function promptPassword(
 
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
+  if (opts.network && opts.network !== "new") {
+    const decoded = decodeJoinCode(opts.network);
+    if ("error" in decoded) {
+      console.error(`[INSTALL] --network-code: invalid join code (${decoded.error}).`);
+      process.exit(1);
+    }
+  }
   const cfg = loadConfig();
   const defaultDbRel = opts.dbPath || cfg.kernel.database || "system.db";
 
@@ -367,6 +370,42 @@ async function main() {
         }
         cfg.shell.defaultHostname = answer;
         break;
+      }
+
+      // Jaringan MQTNL2 (SEC-21c): lapisan jaringan terenkripsi + terautentikasi.
+      // Kodenya disimpan di VFS (/etc/mqtnl2/<iface>.code, root 0600), bukan di
+      // sysconfig.conf. Node pertama: buat; node berikutnya: gabung dengan kode
+      // dari `sudo tsix-net show` di node pertama.
+      if (!opts.network) {
+        console.log(
+          "[INSTALL] MQTNL2 network: nodes, ESP devices and apps that share one join code can talk;\n" +
+          "          everything else on the broker is ignored. Skip = MQTNL 1.x (no network encryption).",
+        );
+        while (true) {
+          const ans = (await prompt(rl, "Network: [c]reate new / [j]oin with a code / [s]kip", "c")).toLowerCase();
+          if (ans === "c" || ans === "create") {
+            opts.network = "new";
+            break;
+          }
+          if (ans === "s" || ans === "skip") break;
+          if (ans === "j" || ans === "join") {
+            const code = (await prompt(rl, "Join code (tsixnet2-…)", "")).trim();
+            const decoded = decodeJoinCode(code);
+            if ("error" in decoded) {
+              console.log(`[INSTALL] Invalid join code: ${decoded.error}`);
+              continue;
+            }
+            opts.network = code;
+            break;
+          }
+        }
+      }
+      // Alamat MQTNL2 lebih ketat (huruf kecil) daripada hostname 1.x.
+      while (opts.network && mqtnl2AddressProblem(cfg.shell.defaultHostname)) {
+        console.log(`[INSTALL] ${mqtnl2AddressProblem(cfg.shell.defaultHostname)}`);
+        const suggestion = cfg.shell.defaultHostname.toLowerCase().replace(/[^a-z0-9._-]/g, "-");
+        const answer = (await prompt(rl, "Hostname (lowercase)", suggestion)).trim();
+        if (!hostnameProblem(answer)) cfg.shell.defaultHostname = answer;
       }
 
       // Akun user biasa (root sudah pasti dibuat otomatis dari image).
@@ -564,6 +603,29 @@ async function main() {
       createUserAccount(bkfs, newUser, newPass);
     }
 
+    // ============ 4.6 JARINGAN MQTNL2 (OPSIONAL, SEC-21c) ============
+    let networkSummary = "MQTNL 1.x (no network encryption; enable later with 'sudo tsix-net create')";
+    if (opts.network) {
+      const code = opts.network === "new" ? encodeJoinCode(generateNetworkSecret()) : opts.network;
+      const decoded = decodeJoinCode(code);
+      if ("error" in decoded) throw new Error(`Invalid MQTNL2 join code: ${decoded.error}`);
+      const usable = cfg.network.interfaces.filter((i) => !mqtnl2AddressProblem(i.address));
+      for (const iface of cfg.network.interfaces) {
+        const problem = mqtnl2AddressProblem(iface.address);
+        if (problem) console.warn(`[INSTALL] ${iface.deviceName}: ${problem} → stays on MQTNL 1.x`);
+      }
+      const cfs = codeFsFromVfs(bkfs);
+      for (const iface of usable) await saveNetworkCode(cfs, iface.deviceName, code);
+      const id = deriveNetwork(decoded.secret).networkIdText;
+      networkSummary = `MQTNL2 ${id} (${usable.map((i) => i.deviceName).join(", ")})`;
+      console.log(`[INSTALL] MQTNL2 network ${id} stored in /etc/mqtnl2 (root 0600).`);
+      if (opts.network === "new") {
+        console.log(`[INSTALL] Join code: ${encodeJoinCode(decoded.secret)}`);
+        console.log("          Treat it like a password. Other nodes: 'sudo tsix-net join <code>' (or the installer);");
+        console.log("          show it again later with 'sudo tsix-net show'.");
+      }
+    }
+
     // ============ 5. PASSWORD ROOT (OPSIONAL) ============
     if (rootPassword) {
       const hash = bcrypt.hashSync(rootPassword, bcrypt.genSaltSync(10));
@@ -614,6 +676,7 @@ async function main() {
     console.log(
       `           Hostname : ${cfg.shell.defaultHostname}  (lihat src/sysconfig.conf)`,
     );
+    console.log(`           Network  : ${networkSummary}`);
     console.log("           Jalankan dengan: npm start");
   } finally {
     rl.close();

@@ -655,6 +655,11 @@ function buildRootfsDatabase(
             if (!rootPasswordSeeded) {
                 throw new Error("Production image must not ship /etc/shadow; root has to stay locked until install.");
             }
+            // Kode jaringan MQTNL2 = rahasia per instalasi (SEC-21c): image publik
+            // tidak boleh membawanya; installer / `tsix-net` yang membuatnya.
+            if (bkfs.exists("/etc/mqtnl2")) {
+                throw new Error("Production image must not ship /etc/mqtnl2 (MQTNL2 join codes are per installation).");
+            }
             // Penanda image produksi — dibaca tpkg (VFS tidak bisa melihat apakah
             // host punya src/mirror/). Lihat `releaseFile()`.
             bkfs.touch(RELEASE_PATH, release, 0, 0, 0o644);

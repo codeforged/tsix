@@ -194,6 +194,11 @@
                     "hostDst": "src/common/mqtnl2/Mqtnl2Keys.ts"
                 },
                 {
+                    "src": "/lib/common/mqtnl2/NetworkCodeFile.ts",
+                    "dst": "/lib/common/mqtnl2/NetworkCodeFile.ts",
+                    "hostDst": "src/common/mqtnl2/NetworkCodeFile.ts"
+                },
+                {
                     "src": "/lib/common/mqtnl2/ReplayWindow.ts",
                     "dst": "/lib/common/mqtnl2/ReplayWindow.ts",
                     "hostDst": "src/common/mqtnl2/ReplayWindow.ts"
@@ -369,6 +374,11 @@
                     "hostDst": "src/mirror/lib/TpkgProtocol.ts"
                 },
                 {
+                    "src": "/lib/tsix-net.ts",
+                    "dst": "/lib/tsix-net.ts",
+                    "hostDst": "src/mirror/lib/tsix-net.ts"
+                },
+                {
                     "src": "/lib/UserLib.ts",
                     "dst": "/lib/UserLib.ts",
                     "hostDst": "src/mirror/lib/UserLib.ts"
@@ -402,6 +412,11 @@
                     "src": "/sbin/transpile.ts",
                     "dst": "/sbin/transpile.ts",
                     "hostDst": "src/mirror/sbin/transpile.ts"
+                },
+                {
+                    "src": "/sbin/tsix-net.ts",
+                    "dst": "/sbin/tsix-net.ts",
+                    "hostDst": "src/mirror/sbin/tsix-net.ts"
                 },
                 {
                     "src": "/usr/bin/tbuild.ts",

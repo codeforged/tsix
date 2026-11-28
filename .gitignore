@@ -105,3 +105,5 @@ distro/
 
 # --- MQTNL2: instanceId + counter per interface (state host, JANGAN di-commit/dihapus sembarangan) ---
 .mqtnl2-state/
+# Kode jaringan MQTNL2 tinggal di VFS (system.db); jangan pernah ikut src/mirror.
+src/mirror/etc/mqtnl2/

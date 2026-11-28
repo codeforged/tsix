@@ -197,6 +197,7 @@ describe("frame + AEAD jaringan (§4–§6)", () => {
 
     it("isValidAddress: huruf kecil/angka/._- 1..31; karakter topik ditolak", () => {
         expect(isValidAddress("tsix-a1b2c3")).toBe(true);
+        expect(isValidAddress("kebun_2")).toBe(true); // interface kedua: <host>_2 (installer)
         expect(isValidAddress("a".repeat(31))).toBe(true);
         expect(isValidAddress("a".repeat(32))).toBe(false);
         for (const bad of ["", "a/b", "a+b", "a#b", "A", "*"]) expect(isValidAddress(bad)).toBe(false);

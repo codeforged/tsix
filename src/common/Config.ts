@@ -77,11 +77,6 @@ export interface SysConfig {
             password?: string;
             /** Path HOST ke sertifikat CA broker (PEM), untuk broker TLS ber-CA sendiri. */
             caFile?: string;
-            /**
-             * Kode bergabung MQTNL2 (`tsixnet2-…`). Ada = interface memakai MQTNL2
-             * (namespace + AEAD jaringan, wiki/mqtnl2-spec.md); tidak ada = MQTNL 1.x.
-             */
-            networkCode?: string;
         }[];
         defaultDevice: string;
         /**

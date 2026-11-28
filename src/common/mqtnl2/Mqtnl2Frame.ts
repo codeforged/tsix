@@ -57,7 +57,7 @@ export interface Mqtnl2Frame {
     payload: Buffer;
 }
 
-/** Alamat: [a-z0-9._-]{1,31}, atau "*" untuk broadcast (§3.2). */
+/** Alamat: [a-z0-9._-]{1,31} (dengan '_'), atau "*" untuk broadcast (§3.2). */
 export function isValidAddress(addr: string, allowBroadcast = false): boolean {
     if (allowBroadcast && addr === "*") return true;
     return typeof addr === "string" && /^[a-z0-9._-]{1,31}$/.test(addr);

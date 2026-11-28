@@ -100,10 +100,6 @@ const IFACE_SCHEMA: Record<string, Kind> = {
     username: "string",
     password: "string",
     caFile: "string",
-    // Kode bergabung jaringan MQTNL2 (`tsixnet2-…`, wiki/mqtnl2-spec.md §3.3).
-    // Ada = interface memakai MQTNL2; tidak ada = MQTNL 1.x. Setara password:
-    // file yang memuatnya wajib 0600.
-    networkCode: "string",
 };
 
 /**
@@ -355,6 +351,15 @@ export function parseSysConfigIni(content: string): SysConfigParseResult {
                 defaultPort: 1883,
             };
             for (const [key, raw] of Object.entries(values)) {
+                if (key === "networkCode") {
+                    // Kode jaringan MQTNL2 tinggal di VFS (/etc/mqtnl2/<iface>.code, root 0600),
+                    // bukan di berkas host ini (SEC-21c). Jangan diam-diam diabaikan.
+                    warn(
+                        `[${IFACE_PREFIX}${devName}] networkCode is no longer read from sysconfig.conf → ignored; ` +
+                            `run 'sudo tsix-net join <code> ${devName}' inside TSIX (stored in /etc/mqtnl2/${devName}.code), then remove this line`,
+                    );
+                    continue;
+                }
                 const kind = IFACE_SCHEMA[key];
                 if (!kind) {
                     warn(`[${IFACE_PREFIX}${devName}] unknown key '${key}' → ignored`);
@@ -367,7 +372,6 @@ export function parseSysConfigIni(content: string): SysConfigParseResult {
                 else if (key === "username") iface.username = String(value);
                 else if (key === "password") iface.password = String(value);
                 else if (key === "caFile") iface.caFile = String(value);
-                else if (key === "networkCode") iface.networkCode = String(value);
                 else iface.broker = String(value);
             }
             interfaces.push(iface);
@@ -598,7 +602,6 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         if (iface.username) rows.push(["username", iface.username]);
         if (iface.password) rows.push(["password", iface.password]);
         if (iface.caFile) rows.push(["caFile", iface.caFile]);
-        if (iface.networkCode) rows.push(["networkCode", iface.networkCode]);
         pushSection(out, `${IFACE_PREFIX}${iface.deviceName}`, rows);
     }
 

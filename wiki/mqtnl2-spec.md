@@ -43,7 +43,9 @@ walaupun counter mereka sama.
 
 ### 3.2 Alamat
 
-- Karakter: `[a-z0-9._-]`, panjang 1–31 (muat di buffer firmware `char[32]`).
+- Karakter: `[a-z0-9._-]` (huruf kecil, angka, `.`, `_`, `-`), panjang 1–31 (muat di
+  buffer firmware `char[32]`). Huruf besar ditolak supaya `Rumah` dan `rumah` tidak
+  menjadi dua node berbeda yang tampak sama.
   Tidak boleh mengandung `+`, `#`, `/` (karakter topik MQTT).
 - `*` = broadcast. `localhost` = alias lokal, tidak pernah keluar ke broker.
 - **Dicadangkan untuk SEC-21d**: alamat 27 karakter yang diawali huruf tipe kunci
@@ -57,14 +59,23 @@ tsixnet2-<base32(networkSecret || SHA-256(networkSecret)[0:4])>
 ```
 
 Empat byte terakhir = checksum untuk menangkap salah ketik. App menerima bentuk yang
-sama lewat QR. Kode bergabung disimpan: node di `src/sysconfig.conf`,
-`[iface.<nama>] networkCode = tsixnet2-…` (berkas host 0600; driver dibuat kernel sebelum
-VFS tersedia, sama seperti kredensial broker SEC-21b); ESP `secrets.h`
-(`TSIX_NETWORK_CODE`); app di secure storage. Interface tanpa `networkCode` tetap MQTNL 1.x;
-`networkCode` yang tidak valid membuat interface tidak dinyalakan.
+sama lewat QR. Kode bergabung disimpan:
+
+- **Node**: di VFS, `/etc/mqtnl2/<iface>.code` (root:root 0600, direktori 0700). Root
+  dipasang sebelum interface dibuat, jadi kernel membacanya saat boot. Izin TSIX yang
+  menjaganya (juga di host Windows yang tidak mengenal mode Unix). Dikelola dengan
+  `sudo tsix-net create|join|show|rotate|leave` atau installer
+  (`--new-network`, `--network-code <kode>`). Berkas yang bukan milik root, terbaca
+  group/other, atau isinya rusak membuat interface **tidak dinyalakan**. Tidak ada
+  berkas = MQTNL 1.x. Image distro produksi dilarang membawa `/etc/mqtnl2`. Baris lama
+  `networkCode` di `sysconfig.conf` tidak dibaca (diberi peringatan).
+- **ESP**: `secrets.h` (`TSIX_NETWORK_CODE`).
+- **App**: secure storage.
 
 State pengirim node (`instanceId` + blok counter, §5.1): `.mqtnl2-state/<device>.json` di
-direktori kerja TSIX (host, 0600, di-ignore git). Menghapus berkas ini aman (instanceId baru).
+direktori kerja TSIX (host, 0600, di-ignore git), **sengaja di luar image**: memulihkan
+`system.db` dari backup tidak boleh memundurkan counter (nonce terulang membongkar AEAD).
+Menghapus berkas ini aman (instanceId baru).
 
 ### 3.4 Topik
 
