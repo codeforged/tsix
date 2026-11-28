@@ -93,7 +93,7 @@ offset  ukuran  field
 0       1       ver          = 0x02
 1       1       type         jenis frame (§4.1)
 2       1       fmt          0x00 = teks UTF-8, 0x01 = byte
-3       1       flags        bit0 = payload dienkripsi sesi (info saja), bit1 = forwarded,
+3       1       flags        bit0 = payload dienkripsi sesi (§4.2), bit1 = forwarded,
                              bit lain = 0 (penerima menolak bit tak dikenal)
 4       4       instanceId   pengirim
 8       8       counter      pengirim
@@ -131,6 +131,20 @@ Di 1.x, JSON / Binary / Binfeo dibedakan lewat prefix topik dan magic byte. Di M
 semuanya satu topik; `fmt` hanya memberi tahu penerima apakah payload diserahkan ke
 aplikasi sebagai string atau Buffer. Pin protokol per port (`ioctl 0x1002`) tetap ada
 di API, tapi hanya memilih `fmt` dan apakah driver mengenkripsi sesi.
+
+Pemetaan kanal 1.x di firmware (`tsixlib`):
+
+| 1.x | MQTNL2 `fmt` | bit0 `flags` | callback device |
+|---|---|---|---|
+| 1.0 JSON plaintext (`sendPlain`) | TEXT | 0 | `onPlainMessage` (bukan hex) |
+| 1.0 JSON terenkripsi (`sendEncrypted`) | TEXT | 1 | `onEncryptedMessage` (hex nonce‖tag‖cipher) |
+| 1.1 Binary/OTA (`sendRaw`) | BYTES | 0 | `onRawMessage` |
+| 1.2 Binfeo (`sendBinfeo`) | BYTES | 1 | `onBinfeoMessage` |
+
+Untuk TEXT, device tetap memakai deteksi hex seperti 1.x (aplikasi node bisa mengenkripsi
+sendiri tanpa memasang kunci di driver). Untuk BYTES, bit0 memilih Binfeo atau Raw, jadi
+pengirim **wajib** menyetelnya dengan benar. Driver node menyetelnya bila lapisan sesi
+diterapkan. Device tidak merakit fragmen: payload ke device maksimal 5120 byte per frame.
 
 ## 5. Enkripsi frame (lapisan jaringan)
 
