@@ -12,6 +12,13 @@
 #define TSIX_MQTT_PORT 1883
 #define TSIX_API_KEY "<64 char hex key>"
 
+// ── MQTNL2 (lapisan jaringan terenkripsi) ──
+// Kode bergabung jaringan, dari node TSIX: `sudo tsix-net show`.
+// Setara password jaringan: jangan di-commit. Didefinisikan = device memakai
+// MQTNL2 (semua kanal); tidak didefinisikan = MQTNL 1.x.
+// ID device (NODE_ID / TSIX_DEVICE_ID) harus 1-63 huruf kecil, angka, '.', '_', '-'.
+// #define TSIX_NETWORK_CODE "tsixnet2-..."
+
 // ── Lantana V2 ──
 // AccessKey diterbitkan Lantana: `lantana-ctl account key-issue <akun>`.
 // deviceId diterbitkan saat `lantana-ctl device add <akun>`.

@@ -32,6 +32,9 @@ void setup()
   }
   Serial.println("[setup] WiFi OK");
 
+#ifdef TSIX_NETWORK_CODE
+  tsix.useNetwork(TSIX_NETWORK_CODE); // MQTNL2: lapisan jaringan terenkripsi (secrets.h)
+#endif
   tsix.begin();
   Serial.println("[setup] MQTT/MQTNL ready");
 }

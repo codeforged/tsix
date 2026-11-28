@@ -1,8 +1,40 @@
 #include "tsixlib.h"
 #include <stdlib.h>
 #include <string.h>
+#if defined(ESP8266)
+#include <EEPROM.h>
+#else
+#include <Preferences.h>
+#include <esp_random.h>
+#endif
 
 TSIX *TSIX::instance = nullptr;
+
+// ============================================================
+// MQTNL2 state (dialokasikan hanya bila useNetwork() dipanggil)
+// ============================================================
+struct TSIX::NetState
+{
+  mqtnl2::Network keys;
+  uint8_t ownKey[mqtnl2::KEY_BYTES]; // senderKey(id) — dipakai untuk setiap frame keluar
+  uint32_t instanceId;
+  uint64_t nextCounter;
+  uint64_t blockEnd; // counter pertama yang BELUM dicadangkan
+  mqtnl2::ReplayWindow replay;
+  // Cache senderKey pengirim lain (HKDF per frame terlalu mahal di ESP8266).
+  struct KeyCache
+  {
+    char src[mqtnl2::MAX_ADDRESS + 1];
+    uint8_t key[mqtnl2::KEY_BYTES];
+    uint32_t lastUse;
+  } cache[4];
+  uint32_t cacheTick;
+  char topicSelf[8 + mqtnl2::NETWORK_ID_TEXT + mqtnl2::MAX_ADDRESS + 2];
+  char topicAll[8 + mqtnl2::NETWORK_ID_TEXT + 3];
+  NetworkStats stats;
+  uint8_t probesSent;
+  uint32_t nextProbeAt;
+};
 
 // ============================================================
 // Constructor / init
@@ -69,13 +101,19 @@ size_t TSIX::bytesToHex(const uint8_t *in, size_t inLen, char *out, size_t outCa
 
 void TSIX::randomBytes(uint8_t *out, size_t n)
 {
-  for (size_t i = 0; i < n; i++)
+  // RNG hardware langsung (spec §5.2). Jangan random(): di ESP8266 ia pindah ke
+  // PRNG software begitu ada kode yang memanggil randomSeed(). Nonce sesi dan
+  // instanceId bergantung pada ini.
+  size_t i = 0;
+  while (i < n)
   {
 #if defined(ESP8266)
-    out[i] = (uint8_t)random(256);
+    uint32_t r = RANDOM_REG32;
 #else
-    out[i] = (uint8_t)esp_random();
+    uint32_t r = esp_random();
 #endif
+    for (int b = 0; b < 4 && i < n; b++, i++)
+      out[i] = (uint8_t)(r >> (8 * b));
   }
 }
 
@@ -122,6 +160,8 @@ void TSIX::loop()
     return;
   }
   mqttClient.loop();
+  if (net)
+    mqtnl2Loop();
 }
 
 void TSIX::connectMQTT()
@@ -130,6 +170,14 @@ void TSIX::connectMQTT()
     return;
   if (!mqttClient.connect(id.c_str()))
     return;
+
+  if (net)
+  {
+    // MQTNL2: tepat dua topik (spec §3.4). Kanal 1.x tidak didengar sama sekali.
+    mqttClient.subscribe(net->topicSelf);
+    mqttClient.subscribe(net->topicAll);
+    return;
+  }
 
   // Subscribe kanal v1.0 (JSON terenkripsi), v1.1 (biner/OTA), v1.2 (Binfeo)
   String t;
@@ -162,9 +210,10 @@ bool TSIX::decrypt(const uint8_t *in, uint8_t *out, const uint8_t *nonce, const 
   chacha.setKey(keyBytes, TSIX_KEY_SIZE);
   chacha.setIV(nonce, TSIX_NONCE_SIZE);
   chacha.decrypt(out, in, len);
-  uint8_t verify[TSIX_TAG_SIZE];
-  chacha.computeTag(verify, sizeof(verify));
-  return memcmp(tagBytes, verify, TSIX_TAG_SIZE) == 0;
+  // checkTag = perbandingan waktu-konstan (memcmp bocor lewat waktu).
+  bool ok = chacha.checkTag(tagBytes, TSIX_TAG_SIZE);
+  chacha.clear();
+  return ok;
 }
 
 void TSIX::setSessionKey(const uint8_t *key)
@@ -218,6 +267,10 @@ bool TSIX::sendPlain(const char *dstAddress, int dstPort, const char *payload)
   if (!mqttClient.connected() || !payload || !dstAddress)
     return false;
 
+  if (net) // MQTNL2: teks apa adanya (tidak perlu escape JSON), tanpa lapisan sesi
+    return sendFrame(dstAddress, dstPort, mqtnl2::T_DATA, mqtnl2::FMT_TEXT, 0,
+                     (const uint8_t *)payload, strlen(payload));
+
   size_t len = strlen(payload);
   char *escaped = (char *)malloc(len * 2 + 1);
   if (!escaped)
@@ -260,6 +313,20 @@ bool TSIX::sendEncrypted(const char *dstAddress, int dstPort, const char *payloa
   size_t payloadLen = strlen(payload);
   if (payloadLen > 4096)
     return false; // guard — untuk data besar pakai sendRaw (biner)
+
+  if (net)
+  {
+    // MQTNL2: isi sesi sama dengan 1.x (hex nonce||tag||cipher), dibawa frame TEXT.
+    size_t cap = (TSIX_NONCE_SIZE + TSIX_TAG_SIZE + payloadLen) * 2 + 1;
+    char *hex = (char *)malloc(cap);
+    if (!hex)
+      return false;
+    bool ok = encryptPayloadHex(payload, hex, cap) &&
+              sendFrame(dstAddress, dstPort, mqtnl2::T_DATA, mqtnl2::FMT_TEXT, mqtnl2::F_SESSION_ENCRYPTED,
+                        (const uint8_t *)hex, strlen(hex));
+    free(hex);
+    return ok;
+  }
 
   uint8_t nonce[TSIX_NONCE_SIZE];
   randomBytes(nonce, sizeof(nonce));
@@ -314,6 +381,8 @@ bool TSIX::sendEncrypted(const char *dstAddress, int dstPort, const char *payloa
 // ============================================================
 bool TSIX::sendRaw(const char *dstAddress, int dstPort, const uint8_t *payload, size_t length)
 {
+  if (net) // MQTNL2: byte persis (OTA), tanpa lapisan sesi
+    return sendFrame(dstAddress, dstPort, mqtnl2::T_DATA, mqtnl2::FMT_BYTES, 0, payload, length);
   return publishBinary("mqtnl@1.1/", TSIX_MAGIC_RAW, dstAddress, dstPort, TSIX_FLAG_DATA, payload, length);
 }
 
@@ -344,7 +413,9 @@ bool TSIX::sendBinfeo(const char *dstAddress, int dstPort, const uint8_t *payloa
     memcpy(body + TSIX_NONCE_SIZE + TSIX_TAG_SIZE, cipher, length);
   free(cipher);
 
-  bool ok = publishBinary("mqtnl@1.2/", TSIX_MAGIC_BINFEO, dstAddress, dstPort, TSIX_FLAG_DATA, body, bodyLen);
+  bool ok = net ? sendFrame(dstAddress, dstPort, mqtnl2::T_DATA, mqtnl2::FMT_BYTES, mqtnl2::F_SESSION_ENCRYPTED,
+                            body, bodyLen)
+                : publishBinary("mqtnl@1.2/", TSIX_MAGIC_BINFEO, dstAddress, dstPort, TSIX_FLAG_DATA, body, bodyLen);
   free(body);
   return ok;
 }
@@ -413,6 +484,11 @@ void TSIX::mqttCallback(char *topic, byte *payload, unsigned int length)
 {
   if (!instance)
     return;
+  if (instance->net)
+  {
+    instance->handleMqtnl2(topic, payload, length);
+    return;
+  }
   if (strstr(topic, "mqtnl@1.2/"))
     instance->handleV12(topic, payload, length);
   else if (strstr(topic, "mqtnl@1.1/"))
@@ -518,73 +594,74 @@ void TSIX::handleV1(const char *topic, byte *payload, unsigned int length)
 
   // Hanya pesan untuk node ini yang diproses
   if (message && dstAddress && strcmp(dstAddress, id.c_str()) == 0 && dstPort == (int)port)
-  {
-    size_t hexLen = strlen(message);
-
-    // Pesan kontrol handshake dikirim plaintext (bukan hex) → plainCb.
-    bool looksHex = hexLen > 0 && (hexLen % 2 == 0);
-    for (size_t i = 0; looksHex && i < hexLen; i++)
-    {
-      char ch = message[i];
-      if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
-        looksHex = false;
-    }
-
-    if (!looksHex)
-    {
-      if (plainCb)
-        plainCb(srcAddress, srcPort, message);
-      free(buf);
-      return;
-    }
-
-    if (hexLen < (TSIX_NONCE_SIZE + TSIX_TAG_SIZE) * 2)
-    {
-      free(buf);
-      return;
-    }
-    const int NONCE_HL = TSIX_NONCE_SIZE * 2;
-    const int TAG_HL = TSIX_TAG_SIZE * 2;
-    int cipherLen = (int)(hexLen - NONCE_HL - TAG_HL) / 2;
-
-    uint8_t nonceBytes[TSIX_NONCE_SIZE];
-    uint8_t tagBytes[TSIX_TAG_SIZE];
-    uint8_t *cipherBytes = (uint8_t *)malloc(cipherLen ? cipherLen : 1);
-    uint8_t *decrypted = (uint8_t *)malloc(cipherLen + 1);
-    if (!cipherBytes || !decrypted)
-    {
-      free(cipherBytes);
-      free(decrypted);
-      free(buf);
-      return;
-    }
-
-    for (int i = 0; i < TSIX_NONCE_SIZE; i++)
-    {
-      char bs[3] = {message[i * 2], message[i * 2 + 1], '\0'};
-      nonceBytes[i] = (uint8_t)strtoul(bs, nullptr, 16);
-    }
-    for (int i = 0; i < TSIX_TAG_SIZE; i++)
-    {
-      char bs[3] = {message[NONCE_HL + i * 2], message[NONCE_HL + i * 2 + 1], '\0'};
-      tagBytes[i] = (uint8_t)strtoul(bs, nullptr, 16);
-    }
-    for (int i = 0; i < cipherLen; i++)
-    {
-      char bs[3] = {message[NONCE_HL + TAG_HL + i * 2], message[NONCE_HL + TAG_HL + i * 2 + 1], '\0'};
-      cipherBytes[i] = (uint8_t)strtoul(bs, nullptr, 16);
-    }
-
-    if (decrypt(cipherBytes, decrypted, nonceBytes, tagBytes, cipherLen))
-    {
-      decrypted[cipherLen] = '\0';
-      if (encCb)
-        encCb(srcAddress, srcPort, (char *)decrypted);
-    }
-    free(cipherBytes);
-    free(decrypted);
-  }
+    deliverEncryptedHex(srcAddress, srcPort, message);
   free(buf);
+}
+
+/**
+ * deliverEncryptedHex(): pesan teks kanal sesi (1.0 / MQTNL2 TEXT).
+ * Bukan hex → pesan kontrol plaintext (plainCb). Hex → dekripsi kunci sesi
+ * (nonce||tag||cipher) → encCb. Gagal tag → dibuang.
+ */
+void TSIX::deliverEncryptedHex(const char *srcAddress, int srcPort, const char *message)
+{
+  size_t hexLen = strlen(message);
+
+  // Pesan kontrol handshake dikirim plaintext (bukan hex) → plainCb.
+  bool looksHex = hexLen > 0 && (hexLen % 2 == 0);
+  for (size_t i = 0; looksHex && i < hexLen; i++)
+  {
+    char ch = message[i];
+    if (!((ch >= '0' && ch <= '9') || (ch >= 'a' && ch <= 'f') || (ch >= 'A' && ch <= 'F')))
+      looksHex = false;
+  }
+
+  if (!looksHex)
+  {
+    if (plainCb)
+      plainCb(srcAddress, srcPort, message);
+    return;
+  }
+
+  if (hexLen < (TSIX_NONCE_SIZE + TSIX_TAG_SIZE) * 2)
+    return;
+  size_t rawLen = hexLen / 2;
+  uint8_t *raw = (uint8_t *)malloc(rawLen);
+  if (!raw)
+    return;
+  if (!hexToBytes(message, raw, rawLen))
+  {
+    free(raw);
+    return;
+  }
+  size_t cipherLen = rawLen - TSIX_NONCE_SIZE - TSIX_TAG_SIZE;
+  uint8_t *decrypted = (uint8_t *)malloc(cipherLen + 1);
+  if (decrypted && decrypt(raw + TSIX_NONCE_SIZE + TSIX_TAG_SIZE, decrypted, raw, raw + TSIX_NONCE_SIZE, cipherLen))
+  {
+    decrypted[cipherLen] = '\0';
+    if (encCb)
+      encCb(srcAddress, srcPort, (char *)decrypted);
+  }
+  free(decrypted);
+  free(raw);
+}
+
+/** deliverBinfeo(): body = nonce[12]||tag[16]||cipher → dekripsi kunci sesi → binfeoCb. */
+void TSIX::deliverBinfeo(const char *srcAddress, int srcPort, const uint8_t *body, size_t dataLen)
+{
+  if (dataLen < TSIX_NONCE_SIZE + TSIX_TAG_SIZE)
+    return;
+  size_t cipherLen = dataLen - TSIX_NONCE_SIZE - TSIX_TAG_SIZE;
+  uint8_t *plain = (uint8_t *)malloc(cipherLen + 1);
+  if (!plain)
+    return;
+  bool ok = decrypt(body + TSIX_NONCE_SIZE + TSIX_TAG_SIZE, plain, body, body + TSIX_NONCE_SIZE, cipherLen);
+  if (ok && binfeoCb)
+  {
+    plain[cipherLen] = '\0';
+    binfeoCb(srcAddress, srcPort, plain, cipherLen);
+  }
+  free(plain);
 }
 
 void TSIX::handleV11(const char *topic, byte *payload, unsigned int length)
@@ -703,21 +780,7 @@ void TSIX::handleV12(const char *topic, byte *payload, unsigned int length)
     return;
 
   // Payload = nonce[12] + tag[16] + cipher → dekripsi → callback byte mentah
-  if (dataLen < TSIX_NONCE_SIZE + TSIX_TAG_SIZE)
-    return;
-  const uint8_t *body = payload + offset;
-  size_t cipherLen = dataLen - TSIX_NONCE_SIZE - TSIX_TAG_SIZE;
-  uint8_t *plain = (uint8_t *)malloc(cipherLen + 1);
-  if (!plain)
-    return;
-  bool ok = decrypt(body + TSIX_NONCE_SIZE + TSIX_TAG_SIZE, plain, body,
-                    body + TSIX_NONCE_SIZE, cipherLen);
-  if (ok && binfeoCb)
-  {
-    plain[cipherLen] = '\0';
-    binfeoCb(srcAddress, srcPort, plain, cipherLen);
-  }
-  free(plain);
+  deliverBinfeo(srcAddress, srcPort, payload + offset, dataLen);
 }
 
 void TSIX::sendPong(const char *dstAddress, int dstPort, uint8_t flag)
@@ -732,4 +795,313 @@ void TSIX::sendPong(const char *dstAddress, int dstPort, uint8_t flag)
   mqttClient.beginPublish(topic.c_str(), strlen(json), false);
   mqttClient.write((uint8_t *)json, strlen(json));
   mqttClient.endPublish();
+}
+
+// ============================================================
+// MQTNL2 (wiki/mqtnl2-spec.md)
+// ============================================================
+
+bool TSIX::useNetwork(const char *joinCode)
+{
+  uint8_t secret[mqtnl2::SECRET_BYTES];
+  if (!mqtnl2::decodeJoinCode(joinCode, secret))
+  {
+    Serial.println("[TSIX] MQTNL2: invalid join code (TSIX_NETWORK_CODE) - network disabled");
+    return false;
+  }
+  if (!mqtnl2::isValidAddress(id.c_str(), false))
+  {
+    Serial.printf("[TSIX] MQTNL2: address '%s' is not valid (1-63 lowercase letters, digits, '.', '_', '-')\n",
+                  id.c_str());
+    memset(secret, 0, sizeof(secret));
+    return false;
+  }
+  NetState *s = new NetState(); // value-init: semua field nol
+  if (!s)
+    return false;
+  mqtnl2::deriveNetwork(secret, s->keys);
+  memset(secret, 0, sizeof(secret));
+  mqtnl2::senderKey(s->keys.key, id.c_str(), s->ownKey);
+  mqtnl2::unicastTopic(s->keys, id.c_str(), s->topicSelf, sizeof(s->topicSelf));
+  mqtnl2::unicastTopic(s->keys, "*", s->topicAll, sizeof(s->topicAll));
+  s->replay.reset();
+  if (net)
+    delete net;
+  net = s;
+  if (!reserveCounterBlock())
+  {
+    Serial.println("[TSIX] MQTNL2: cannot store the frame counter in flash - network disabled");
+    delete net;
+    net = nullptr;
+    return false;
+  }
+  Serial.printf("[TSIX] MQTNL2 network %s, instance %08lx\n", s->keys.idText, (unsigned long)s->instanceId);
+  // Sudah tersambung (useNetwork setelah begin): sambung ulang agar topik MQTNL2 di-subscribe.
+  if (mqttClient.connected())
+    mqttClient.disconnect();
+  return true;
+}
+
+const char *TSIX::networkId() const { return net ? net->keys.idText : ""; }
+
+TSIX::NetworkStats TSIX::networkStats() const
+{
+  NetworkStats z;
+  memset(&z, 0, sizeof(z));
+  return net ? net->stats : z;
+}
+
+/**
+ * reserveCounterBlock(): spec §5.1. Baca state (instanceId + blok berikutnya),
+ * tulis blok+1 KE FLASH DULU, baru pakai rentang [blok*B, (blok+1)*B). Counter
+ * tidak pernah mundur setelah reboot. State hilang/rusak -> instanceId baru.
+ */
+bool TSIX::reserveCounterBlock()
+{
+  uint32_t iid = 0;
+  uint64_t block = 0;
+  const bool firstSinceBoot = net->instanceId == 0;
+#if defined(ESP8266)
+  struct State
+  {
+    uint32_t magic;
+    uint32_t iid;
+    uint64_t block;
+    uint32_t check;
+  } st;
+  const uint32_t MAGIC = 0x3251514d; // "MQQ2"
+  auto checkOf = [](const State &x) -> uint32_t
+  { return x.magic ^ x.iid ^ (uint32_t)x.block ^ (uint32_t)(x.block >> 32) ^ 0xa5a5a5a5u; };
+  EEPROM.begin(TSIX_EEPROM_SIZE);
+  EEPROM.get(TSIX_MQTNL2_EEPROM_OFFSET, st);
+  if (st.magic == MAGIC && st.check == checkOf(st) && st.iid != 0)
+  {
+    iid = st.iid;
+    block = st.block;
+  }
+#else
+  Preferences prefs;
+  if (!prefs.begin("mqtnl2", false))
+    return false;
+  iid = prefs.getUInt("iid", 0);
+  block = prefs.getULong64("blk", 0);
+#endif
+  if (!firstSinceBoot && iid != net->instanceId)
+  {
+    // State flash berubah di tengah jalan (mis. dihapus): mulai instance baru dengan aman.
+    iid = 0;
+  }
+  if (iid == 0)
+  {
+    while (iid == 0)
+      randomBytes((uint8_t *)&iid, sizeof(iid));
+    block = 0;
+  }
+  uint64_t next = block + 1;
+#if defined(ESP8266)
+  st.magic = MAGIC;
+  st.iid = iid;
+  st.block = next;
+  st.check = checkOf(st);
+  EEPROM.put(TSIX_MQTNL2_EEPROM_OFFSET, st);
+  if (!EEPROM.commit())
+    return false;
+#else
+  bool ok = prefs.putUInt("iid", iid) == sizeof(uint32_t) && prefs.putULong64("blk", next) == sizeof(uint64_t);
+  prefs.end();
+  if (!ok)
+    return false;
+#endif
+  net->instanceId = iid;
+  net->nextCounter = block * (uint64_t)TSIX_MQTNL2_COUNTER_BLOCK;
+  net->blockEnd = next * (uint64_t)TSIX_MQTNL2_COUNTER_BLOCK;
+  return true;
+}
+
+void TSIX::mqtnl2KeyFor(void *ctx, const char *src, uint8_t out[mqtnl2::KEY_BYTES])
+{
+  NetState *s = (NetState *)ctx;
+  s->cacheTick++;
+  int victim = 0;
+  for (int i = 0; i < 4; i++)
+  {
+    if (s->cache[i].src[0] && strcmp(s->cache[i].src, src) == 0)
+    {
+      s->cache[i].lastUse = s->cacheTick;
+      memcpy(out, s->cache[i].key, mqtnl2::KEY_BYTES);
+      return;
+    }
+    if (s->cache[i].lastUse < s->cache[victim].lastUse)
+      victim = i;
+  }
+  mqtnl2::senderKey(s->keys.key, src, out);
+  strncpy(s->cache[victim].src, src, mqtnl2::MAX_ADDRESS);
+  s->cache[victim].src[mqtnl2::MAX_ADDRESS] = '\0';
+  memcpy(s->cache[victim].key, out, mqtnl2::KEY_BYTES);
+  s->cache[victim].lastUse = s->cacheTick;
+}
+
+bool TSIX::sendFrame(const char *dst, uint16_t dstPort, uint8_t type, uint8_t fmt, uint8_t flags,
+                     const uint8_t *payload, size_t len)
+{
+  if (!net || !mqttClient.connected() || !dst)
+    return false;
+  if (net->stats.addressConflict)
+    return false; // alamat ganda: berhenti mengirim (spec §7)
+  if (len > TSIX_MQTNL2_MAX_PAYLOAD || !mqtnl2::isValidAddress(dst, true))
+    return false;
+  if (net->nextCounter >= net->blockEnd && !reserveCounterBlock())
+    return false;
+
+  mqtnl2::Header h;
+  memset(&h, 0, sizeof(h));
+  h.type = type;
+  h.fmt = fmt;
+  h.flags = flags;
+  h.instanceId = net->instanceId;
+  h.counter = net->nextCounter++;
+  strncpy(h.src, id.c_str(), mqtnl2::MAX_ADDRESS);
+  strncpy(h.dst, dst, mqtnl2::MAX_ADDRESS);
+  h.srcPort = port;
+  h.dstPort = dstPort;
+  h.fragCount = 1;
+  h.fragIndex = 0;
+  h.totalSize = (uint32_t)len;
+
+  char topic[sizeof(net->topicSelf)];
+  if (!mqtnl2::unicastTopic(net->keys, dst, topic, sizeof(topic)))
+    return false;
+  size_t cap = mqtnl2::frameSize(h, len);
+  uint8_t *frame = (uint8_t *)malloc(cap);
+  if (!frame)
+    return false;
+  size_t n = mqtnl2::seal(h, payload, len, net->ownKey, topic, frame, cap);
+  bool ok = n > 0 && mqttClient.beginPublish(topic, n, false) && mqttClient.write(frame, n) == n &&
+            mqttClient.endPublish();
+  free(frame);
+  if (ok)
+    net->stats.tx++;
+  return ok;
+}
+
+/** Urutan spec §6: topik -> bentuk + AEAD -> dst -> replay -> dispatch. */
+void TSIX::handleMqtnl2(const char *topic, const byte *payload, unsigned int length)
+{
+  NetState *s = net;
+  bool toSelf = strcmp(topic, s->topicSelf) == 0;
+  bool toAll = strcmp(topic, s->topicAll) == 0;
+  if (!toSelf && !toAll)
+  {
+    s->stats.dropForeign++;
+    return;
+  }
+  // Salin dulu: buffer PubSubClient dipakai ulang saat callback aplikasi mengirim.
+  uint8_t *buf = (uint8_t *)malloc(length + 1);
+  if (!buf)
+    return;
+  memcpy(buf, payload, length);
+
+  mqtnl2::Header h;
+  uint8_t *data = nullptr;
+  size_t dataLen = 0;
+  mqtnl2::OpenResult r = mqtnl2::open(buf, length, topic, mqtnl2KeyFor, s, h, data, dataLen);
+  if (r != mqtnl2::OPEN_OK)
+  {
+    if (r == mqtnl2::OPEN_AEAD)
+      s->stats.dropAead++;
+    else
+      s->stats.dropMalformed++;
+    free(buf);
+    return;
+  }
+  // Field dst harus cocok dengan topik tempat frame tiba (tag sudah mengikat keduanya).
+  if ((toSelf && strcmp(h.dst, id.c_str()) != 0) || (toAll && strcmp(h.dst, "*") != 0))
+  {
+    s->stats.dropMalformed++;
+    free(buf);
+    return;
+  }
+  // Gema frame sendiri (broadcast) - bukan replay, abaikan diam-diam.
+  if (h.instanceId == s->instanceId && strcmp(h.src, id.c_str()) == 0)
+  {
+    free(buf);
+    return;
+  }
+  if (!s->replay.checkAndAccept(h.src, h.instanceId, h.counter))
+  {
+    s->stats.dropReplay++;
+    free(buf);
+    return;
+  }
+  s->stats.rx++;
+  data[dataLen] = '\0'; // menimpa awal tag yang sudah diverifikasi; aman untuk teks
+
+  if (h.type == mqtnl2::T_ADDR_PROBE)
+  {
+    if (dataLen == id.length() && memcmp(data, id.c_str(), dataLen) == 0 && !s->stats.addressConflict)
+    {
+      uint8_t owner[4];
+      memcpy(owner, &s->instanceId, 4);
+      Serial.printf("[TSIX] MQTNL2: another instance asks for address '%s'; sending ADDR_CONFLICT\n", id.c_str());
+      sendFrame(id.c_str(), 0, mqtnl2::T_ADDR_CONFLICT, mqtnl2::FMT_BYTES, 0, owner, sizeof(owner));
+    }
+    free(buf);
+    return;
+  }
+  if (h.type == mqtnl2::T_ADDR_CONFLICT)
+  {
+    if (strcmp(h.src, id.c_str()) == 0 && strcmp(h.dst, id.c_str()) == 0 && !s->stats.addressConflict)
+    {
+      s->stats.addressConflict = true;
+      Serial.printf("[TSIX] MQTNL2: ADDRESS CONFLICT - '%s' is already used on this network; sending stopped. "
+                    "Give this device another ID.\n",
+                    id.c_str());
+    }
+    free(buf);
+    return;
+  }
+  if (h.fragCount != 1)
+  {
+    s->stats.dropFragmented++; // device tidak merakit fragmen (payload ke device kecil)
+    free(buf);
+    return;
+  }
+
+  if (h.type == mqtnl2::T_PING_REQUEST && h.dstPort == TSIX_PING_PORT)
+  {
+    sendFrame(h.src, h.srcPort, mqtnl2::T_PING_REPLY, mqtnl2::FMT_TEXT, 0, nullptr, 0);
+    free(buf);
+    return;
+  }
+  if (h.type == mqtnl2::T_BROADCAST_PING && h.dstPort == TSIX_BROADCAST_PORT)
+  {
+    sendFrame(h.src, h.srcPort, mqtnl2::T_BROADCAST_REPLY, mqtnl2::FMT_TEXT, 0, nullptr, 0);
+    free(buf);
+    return;
+  }
+
+  if (h.fmt == mqtnl2::FMT_TEXT)
+  {
+    // Sama dengan kanal 1.0: hanya untuk port aplikasi device ini.
+    if (h.dstPort == port)
+      deliverEncryptedHex(h.src, h.srcPort, (const char *)data);
+  }
+  else if (h.flags & mqtnl2::F_SESSION_ENCRYPTED)
+    deliverBinfeo(h.src, h.srcPort, data, dataLen); // = kanal 1.2
+  else if (rawCb)
+    rawCb(h.src, h.srcPort, data, dataLen); // = kanal 1.1 (OTA)
+  free(buf);
+}
+
+/** ADDR_PROBE x3 berjarak 1 detik setelah tersambung pertama kali (spec §7). */
+void TSIX::mqtnl2Loop()
+{
+  if (!net || net->probesSent >= 3 || net->stats.addressConflict)
+    return;
+  uint32_t now = millis();
+  if (net->probesSent > 0 && (int32_t)(now - net->nextProbeAt) < 0)
+    return;
+  sendFrame("*", 0, mqtnl2::T_ADDR_PROBE, mqtnl2::FMT_TEXT, 0, (const uint8_t *)id.c_str(), id.length());
+  net->probesSent++;
+  net->nextProbeAt = now + 1000;
 }

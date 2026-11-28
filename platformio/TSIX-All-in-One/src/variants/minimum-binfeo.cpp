@@ -42,6 +42,9 @@ void setup()
   }
   Serial.println("[setup] WiFi OK");
 
+#ifdef TSIX_NETWORK_CODE
+  tsix.useNetwork(TSIX_NETWORK_CODE); // MQTNL2: lapisan jaringan terenkripsi (secrets.h)
+#endif
   tsix.begin();
   tsix.onBinfeoMessage(onBinfeo);
   Serial.println("[setup] MQTT/MQTNL (Binfeo) ready");
