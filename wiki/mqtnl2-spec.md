@@ -291,3 +291,8 @@ dan transkrip handshake dashboard v2 dengan kunci uji.
 1. Source app Flutter dashboard: `flutter/` di repo ini.
 2. Kunci server/node tetap **RSA-2048** di versi ini; Ed25519 bersama SEC-21d.
 3. Format kode bergabung `tsixnet2-…` dan `TSIX_NETWORK_CODE` di `secrets.h`: **disetujui**.
+4. Kode jaringan node TSIX disimpan di VFS (`/etc/mqtnl2/<iface>.code`), bukan di `sysconfig.conf`.
+5. Node MQTNL = interface@node TSIX (atau satu device / app).
+6. MQTNL 1.x **dihapus sepenuhnya** setelah MQTNL2 stabil. Belum ada perangkat 1.x di tempat client;
+   satu-satunya pemakai adalah smarthome milik pemilik, yang akan di-upgrade. Sampai saat itu,
+   interface tanpa kode tetap 1.x untuk masa transisi.
