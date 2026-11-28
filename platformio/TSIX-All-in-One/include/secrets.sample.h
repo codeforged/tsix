@@ -11,6 +11,7 @@
 #define TSIX_MQTT_SERVER "MQTT Broker Address"
 #define TSIX_MQTT_PORT 1883
 #define TSIX_API_KEY "<64 char hex key>"
+#define TSIX_NETWORK_CODE "<network code for MQTNL2>"
 
 // ── MQTNL2 (lapisan jaringan terenkripsi) ──
 // Kode bergabung jaringan, dari node TSIX: `sudo tsix-net show`.
@@ -22,9 +23,9 @@
 // ── Lantana V2 ──
 // AccessKey diterbitkan Lantana: `lantana-ctl account key-issue <akun>`.
 // deviceId diterbitkan saat `lantana-ctl device add <akun>`.
-#define TSIX_ACCOUNT_ID    "juragan"
-#define TSIX_DEVICE_ID     "7f352db1-c787-4976-b441-d1bf7387fe49"
-#define TSIX_ACCESS_KEY    "0123456789abcdef0123456789abcdef0123456789abcdef0123456789abcdef"
+#define TSIX_ACCOUNT_ID "juragan"
+#define TSIX_DEVICE_ID "<deviceId from Lantana>"
+#define TSIX_ACCESS_KEY "<64 char hex key from Lantana>"
 
 // Fingerprint public key server (16 hex char, HURUF BESAR) untuk pinning di
 // ESP32 (mode RSA). Lihat: `lantana-ctl server fingerprint`.
