@@ -43,8 +43,8 @@ walaupun counter mereka sama.
 
 ### 3.2 Alamat
 
-- Karakter: `[a-z0-9._-]` (huruf kecil, angka, `.`, `_`, `-`), panjang 1–31 (muat di
-  buffer firmware `char[32]`). Huruf besar ditolak supaya `Rumah` dan `rumah` tidak
+- Karakter: `[a-z0-9._-]` (huruf kecil, angka, `.`, `_`, `-`), panjang 1–63 (muat UUID
+  `deviceId` Lantana, 36 karakter; buffer firmware `char[64]`). Huruf besar ditolak supaya `Rumah` dan `rumah` tidak
   menjadi dua node berbeda yang tampak sama.
   Tidak boleh mengandung `+`, `#`, `/` (karakter topik MQTT).
 - `*` = broadcast. `localhost` = alias lokal, tidak pernah keluar ke broker.
@@ -97,9 +97,9 @@ offset  ukuran  field
                              bit lain = 0 (penerima menolak bit tak dikenal)
 4       4       instanceId   pengirim
 8       8       counter      pengirim
-16      1       srcLen       1..31
+16      1       srcLen       1..63
 17      n       src
-.       1       dstLen       1..31
+.       1       dstLen       1..63
 .       m       dst
 .       2       srcPort
 .       2       dstPort
@@ -147,8 +147,12 @@ di API, tapi hanya memilih `fmt` dan apakah driver mengenkripsi sesi.
 - Counter naik 1 untuk **setiap frame** (termasuk tiap fragmen) dan tidak pernah dipakai dua kali.
 - Disimpan per blok: saat boot, pengirim membaca `counterBlock`, menulis `counterBlock + 1`
   ke penyimpanan, dan memakai rentang `[counterBlock * 1024, (counterBlock + 1) * 1024)`.
-  Saat rentang habis, blok berikutnya ditulis dulu sebelum dipakai. Jadi flash ESP
-  ditulis sekali per 1024 frame, dan counter tidak pernah mundur setelah reboot.
+  Saat rentang habis, blok berikutnya ditulis dulu sebelum dipakai. Counter tidak pernah
+  mundur setelah reboot.
+- Ukuran blok hanya urusan pengirim (penerima tidak bergantung padanya). Node memakai 1024.
+  Firmware memakai **16384** supaya flash ESP jarang ditulis: device yang mengirim tiap 5 detik
+  menulis flash sekitar sekali sehari, bukan tiap 85 menit. Harga yang dibayar: setiap reboot
+  melompati sisa blok, yang tidak berarti untuk counter 64-bit.
 - Bila penyimpanan hilang (flash dihapus), device membuat **`instanceId` baru**; counter
   mulai dari 0 lagi dengan aman, karena nonce memuat `instanceId`.
 

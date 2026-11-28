@@ -129,6 +129,14 @@ describe("frame + AEAD jaringan (§4–§6)", () => {
         }
     });
 
+    it("alamat UUID (deviceId Lantana, 36 karakter) round-trip", () => {
+        const dev = "7f352db1-c787-4976-b441-d1bf7387fe49";
+        const t = unicastTopic(net.networkIdText, "kebun");
+        const wire = sealFrame(frame({ src: dev }), keyFor(dev), t);
+        const r = openFrame(wire, t, keyFor);
+        expect(r.ok && r.frame.header.src).toBe(dev);
+    });
+
     it("byte payload (OTA) tetap persis; overhead = 46 + panjang dua alamat", () => {
         const bytes = crypto.randomBytes(4096);
         const wire = sealFrame(frame({ fmt: Fmt.BYTES, totalSize: 4096 }, bytes), keyFor("rumah"), topic);
@@ -195,11 +203,13 @@ describe("frame + AEAD jaringan (§4–§6)", () => {
         expect(decodeHeader(wire)!.header.counter).toBe(0xfffffffffffffffen);
     });
 
-    it("isValidAddress: huruf kecil/angka/._- 1..31; karakter topik ditolak", () => {
+    it("isValidAddress: huruf kecil/angka/._- 1..63; karakter topik ditolak", () => {
         expect(isValidAddress("tsix-a1b2c3")).toBe(true);
         expect(isValidAddress("kebun_2")).toBe(true); // interface kedua: <host>_2 (installer)
-        expect(isValidAddress("a".repeat(31))).toBe(true);
-        expect(isValidAddress("a".repeat(32))).toBe(false);
+        expect(isValidAddress("a".repeat(63))).toBe(true);
+        expect(isValidAddress("a".repeat(64))).toBe(false);
+        // deviceId Lantana = UUID (36 karakter)
+        expect(isValidAddress("7f352db1-c787-4976-b441-d1bf7387fe49")).toBe(true);
         for (const bad of ["", "a/b", "a+b", "a#b", "A", "*"]) expect(isValidAddress(bad)).toBe(false);
         expect(isValidAddress("*", true)).toBe(true);
     });

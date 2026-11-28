@@ -53,8 +53,8 @@ export function networkCodePath(deviceName: string): string {
 /** Alasan alamat interface tidak bisa dipakai di MQTNL2, atau null. */
 export function mqtnl2AddressProblem(address: string): string | null {
     if (isValidAddress(address)) return null;
-    const hint = address.toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 31) || "tsix-node";
-    return `address '${address}' cannot be used with MQTNL2: use 1-31 lowercase letters, digits, '.', '_' or '-' (e.g. '${hint}')`;
+    const hint = address.toLowerCase().replace(/[^a-z0-9._-]/g, "-").slice(0, 63) || "tsix-node";
+    return `address '${address}' cannot be used with MQTNL2: use 1-63 lowercase letters, digits, '.', '_' or '-' (e.g. '${hint}')`;
 }
 
 async function statOf(fs: CodeFs, path: string): Promise<{ uid: number; mode: number } | null> {

@@ -13,7 +13,8 @@ import * as crypto from "crypto";
 
 export const MQTNL2_VERSION = 0x02;
 export const TAG_BYTES = 16;
-export const MAX_ADDRESS = 31;
+/** 63: muat UUID deviceId Lantana (36). Panjang tetap 1 byte di frame. */
+export const MAX_ADDRESS = 63;
 export const FIXED_HEADER = 16; // ver..counter
 
 /**
@@ -57,10 +58,10 @@ export interface Mqtnl2Frame {
     payload: Buffer;
 }
 
-/** Alamat: [a-z0-9._-]{1,31} (dengan '_'), atau "*" untuk broadcast (§3.2). */
+/** Alamat: [a-z0-9._-]{1,63}, atau "*" untuk broadcast (§3.2). */
 export function isValidAddress(addr: string, allowBroadcast = false): boolean {
     if (allowBroadcast && addr === "*") return true;
-    return typeof addr === "string" && /^[a-z0-9._-]{1,31}$/.test(addr);
+    return typeof addr === "string" && /^[a-z0-9._-]{1,63}$/.test(addr);
 }
 
 export function unicastTopic(networkIdText: string, address: string): string {

@@ -4,6 +4,22 @@
 
 ---
 
+## 2026-11-28
+
+### MQTNL2 — lapisan jaringan terenkripsi dan terautentikasi (kernel 0.4.0)
+
+- **Versi:** kernel dan base-system dinaikkan ke `0.4.0.20261128.1` (lompatan minor: protokol jaringan baru).
+- **Perubahan:** interface yang punya kode jaringan memakai MQTNL2 (`wiki/mqtnl2-spec.md`): namespace
+  topik per jaringan, setiap frame dienkripsi dan diautentikasi ChaCha20-Poly1305 dengan kunci per
+  pengirim, anti-replay, deteksi alamat ganda. Interface tanpa kode tetap MQTNL 1.x.
+- **Kode jaringan:** disimpan di VFS `/etc/mqtnl2/<iface>.code` (root 0600), dikelola dengan
+  `sudo tsix-net` atau installer (`--new-network`, `--network-code`). Aplikasi tidak perlu diubah.
+- **Lainnya:** `ifconfig` menampilkan status MQTNL2; image distro tidak lagi membawa
+  `sysconfig.conf` mesin builder apa adanya.
+- **Oleh:** Claude · **Laporan:** kakang
+
+---
+
 ## 2026-11-22
 
 ### sudo timestamp per user/TTY
