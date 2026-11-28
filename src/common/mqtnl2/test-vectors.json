@@ -1,0 +1,76 @@
+{
+  "spec": "wiki/mqtnl2-spec.md v0.1",
+  "note": "Semua nilai biner dalam hex. counter dalam desimal (string) karena 64-bit.",
+  "networkSecretHex": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+  "joinCode": "tsixnet2-aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypwgdonfe",
+  "networkIdHex": "cc9a82a5a67685592c3c05e98646f099",
+  "networkIdText": "zsnifjngo2cvslb4axuymrxqte",
+  "networkKeyHex": "cf7b2307cc33feb559d9ece4cba7fd1657bcbeaa279fe3b631d924871cdd3ae6",
+  "senderKeys": {
+    "rumah": "c61fb45e52f49a902a5dd09cea7cab47a17fc08a51fba8031c5acaa13cd2f61e",
+    "kebun": "faf6c7a545d224888d738c8fad882186310016c9d0acbc498d8967a76a4670ef",
+    "esp-relay-01": "3765042a628d49f1de8409bfa44afcb39624e3476766e69af8bf07bda43bdb3b"
+  },
+  "frames": [
+    {
+      "name": "data-text",
+      "topic": "mqtnl2/zsnifjngo2cvslb4axuymrxqte/kebun",
+      "header": {
+        "type": 10,
+        "fmt": 0,
+        "flags": 0,
+        "instanceId": 16909060,
+        "counter": "5",
+        "src": "rumah",
+        "dst": "kebun",
+        "srcPort": 1000,
+        "dstPort": 24,
+        "fragCount": 1,
+        "fragIndex": 0,
+        "totalSize": 10
+      },
+      "payloadHex": "68616c6f206b6562756e",
+      "wireHex": "020a00000403020105000000000000000572756d6168056b6562756ee8031800010000000a00000044f1354201d34114a18fe75a57b8014dedd9b8348be4aad9dc1c"
+    },
+    {
+      "name": "data-bytes-session-flag",
+      "topic": "mqtnl2/zsnifjngo2cvslb4axuymrxqte/kebun",
+      "header": {
+        "type": 10,
+        "fmt": 1,
+        "flags": 1,
+        "instanceId": 2712847316,
+        "counter": "72623859790382856",
+        "src": "esp-relay-01",
+        "dst": "kebun",
+        "srcPort": 101,
+        "dstPort": 1000,
+        "fragCount": 2,
+        "fragIndex": 1,
+        "totalSize": 96
+      },
+      "payloadHex": "80878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9",
+      "wireHex": "020a0101d4c3b2a108070605040302010c6573702d72656c61792d3031056b6562756e6500e8030200010060000000032025c74a1b5e38b2829ae3aee4df5cbbfa044b6018a2423fa5ff9014aba512ef6ae0eb943f6e7e91adf80504a77a93f28981094aaf324bfab271a625bb0c05"
+    },
+    {
+      "name": "broadcast-ping",
+      "topic": "mqtnl2/zsnifjngo2cvslb4axuymrxqte/*",
+      "header": {
+        "type": 3,
+        "fmt": 0,
+        "flags": 0,
+        "instanceId": 7,
+        "counter": "0",
+        "src": "rumah",
+        "dst": "*",
+        "srcPort": 65534,
+        "dstPort": 65534,
+        "fragCount": 1,
+        "fragIndex": 0,
+        "totalSize": 0
+      },
+      "payloadHex": "",
+      "wireHex": "020300000700000000000000000000000572756d6168012afefffeff0100000000000000853fb89657817d8a5f47811ec981575f"
+    }
+  ]
+}

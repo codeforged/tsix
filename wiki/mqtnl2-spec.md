@@ -238,9 +238,8 @@ implementasi): turunan HKDF dari `networkSecret` tetap, encode/decode kode berga
 frame DATA teks dan satu frame byte (hex lengkap), frame dengan tag dirusak, frame replay,
 dan transkrip handshake dashboard v2 dengan kunci uji.
 
-## 14. Pertanyaan terbuka (untuk pemilik)
+## 14. Keputusan pemilik (2026-11-28)
 
-1. Lokasi source app Flutter dashboard (untuk §9 dan kode bergabung lewat QR).
-2. Tetap RSA-2048 untuk kunci server/node di versi ini (konsisten dengan tssh/tpkg), dan
-   Ed25519 baru di SEC-21d? (Saran: ya.)
-3. Format kode bergabung `tsixnet2-…` dan nama variabel `TSIX_NETWORK_CODE` di `secrets.h` oke?
+1. Source app Flutter dashboard: `flutter/` di repo ini.
+2. Kunci server/node tetap **RSA-2048** di versi ini; Ed25519 bersama SEC-21d.
+3. Format kode bergabung `tsixnet2-…` dan `TSIX_NETWORK_CODE` di `secrets.h`: **disetujui**.
