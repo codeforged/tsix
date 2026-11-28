@@ -102,3 +102,6 @@ shared/*
 # --- distro/ — image hasil build (Twrapper): produk sekunder, bukan source ---
 # Bangun ulang dengan `npm run distro:twrapper` (lihat wiki/twrapper.md).
 distro/
+
+# --- MQTNL2: instanceId + counter per interface (state host, JANGAN di-commit/dihapus sembarangan) ---
+.mqtnl2-state/

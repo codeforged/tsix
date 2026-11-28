@@ -97,14 +97,16 @@ Overhead tetap: 16 + 1 + 1 + 4 + 2 + 2 + 4 + 16 = **46 byte + panjang dua alamat
 
 ### 4.1 `type`
 
+`type` = nilai `PacketFlags` 1.x apa adanya (0–255), karena aplikasi memakai flag sendiri
+(transfer file 10–14, handshake 20–22). Driver hanya menafsirkan nilai di bawah; nilai lain
+diteruskan ke aplikasi tanpa diubah.
+
 | Nilai | Nama | Arti |
 |---|---|---|
-| 0x0A | DATA | data aplikasi (sama dengan `FLAG_DATA` 1.x) |
+| 0x00 | DATA | data aplikasi (`FLAG_DATA`). Firmware lama memakai 0x0A; di MQTNL2 firmware memakai 0x00 |
 | 0x01 / 0x02 | PING_REQUEST / PING_REPLY | sama dengan 1.x |
 | 0x03 / 0x04 | BROADCAST_PING / BROADCAST_REPLY | sama dengan 1.x |
-| 0x20 / 0x21 | ADDR_PROBE / ADDR_CONFLICT | §7 |
-
-Nilai lain → frame dibuang.
+| 0x20 / 0x21 | ADDR_PROBE / ADDR_CONFLICT | §7 (nilai yang belum dipakai `PacketFlags`) |
 
 ### 4.2 `fmt` menggantikan prefix topik 1.x
 

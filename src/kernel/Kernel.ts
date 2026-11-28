@@ -13,7 +13,8 @@ import { FileSystemDevice } from "./devices/FileSystemDevice";
 import { PermissionManager } from "./PermissionManager";
 import { Config } from "../common/Config";
 import { PortManager } from "./PortManager";
-import { SimpleMQTNLDriver } from "./devices/SimpleMQTNLDriver";
+import { SimpleMQTNLDriver, Mqtnl2Options } from "./devices/SimpleMQTNLDriver";
+import { decodeJoinCode, deriveNetwork } from "../common/mqtnl2/Mqtnl2Keys";
 import { SimpleMQTNLDriverTunnel } from "./devices/SimpleMQTNLDriverTunnel";
 import { TTYManager } from "./tty/TTYManager";
 import { TTYDevice } from "./devices/TTYDevice";
@@ -232,11 +233,38 @@ export class Kernel {
         // Initialize Network Interfaces
         if (cfg.network.interfaces) {
             cfg.network.interfaces.forEach((iface) => {
-                this.devices[iface.deviceName] = new SimpleMQTNLDriver(iface.deviceName, iface.broker, iface.address, {
-                    username: iface.username,
-                    password: iface.password,
-                    caFile: iface.caFile,
-                });
+                // MQTNL2 (SEC-21c): interface dengan `networkCode` memakai namespace +
+                // AEAD jaringan. Kode yang tidak valid = interface TIDAK dinyalakan;
+                // jangan diam-diam turun ke MQTNL 1.x tanpa enkripsi jaringan.
+                let mqtnl2: Mqtnl2Options | undefined;
+                if (iface.networkCode) {
+                    const decoded = decodeJoinCode(iface.networkCode);
+                    if ("error" in decoded) {
+                        this.bootLog(`Interface '${iface.deviceName}': networkCode tidak valid (${decoded.error}); interface dimatikan.`, false);
+                        return;
+                    }
+                    mqtnl2 = {
+                        networkSecret: decoded.secret,
+                        stateFile: path.resolve(process.cwd(), ".mqtnl2-state", `${iface.deviceName}.json`),
+                    };
+                }
+                this.devices[iface.deviceName] = new SimpleMQTNLDriver(
+                    iface.deviceName,
+                    iface.broker,
+                    iface.address,
+                    {
+                        username: iface.username,
+                        password: iface.password,
+                        caFile: iface.caFile,
+                    },
+                    mqtnl2,
+                );
+                if (mqtnl2) {
+                    this.bootLog(
+                        `Interface '${iface.deviceName}' memakai MQTNL2 (jaringan ${deriveNetwork(mqtnl2.networkSecret).networkIdText}).`,
+                        true,
+                    );
+                }
             });
         }
 

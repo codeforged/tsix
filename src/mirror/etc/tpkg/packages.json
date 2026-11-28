@@ -184,6 +184,21 @@
                     "hostDst": "src/common/MaybePromise.ts"
                 },
                 {
+                    "src": "/lib/common/mqtnl2/Mqtnl2Frame.ts",
+                    "dst": "/lib/common/mqtnl2/Mqtnl2Frame.ts",
+                    "hostDst": "src/common/mqtnl2/Mqtnl2Frame.ts"
+                },
+                {
+                    "src": "/lib/common/mqtnl2/Mqtnl2Keys.ts",
+                    "dst": "/lib/common/mqtnl2/Mqtnl2Keys.ts",
+                    "hostDst": "src/common/mqtnl2/Mqtnl2Keys.ts"
+                },
+                {
+                    "src": "/lib/common/mqtnl2/ReplayWindow.ts",
+                    "dst": "/lib/common/mqtnl2/ReplayWindow.ts",
+                    "hostDst": "src/common/mqtnl2/ReplayWindow.ts"
+                },
+                {
                     "src": "/lib/common/netfs/NetFSProtocol.ts",
                     "dst": "/lib/common/netfs/NetFSProtocol.ts",
                     "hostDst": "src/common/netfs/NetFSProtocol.ts"
@@ -252,6 +267,11 @@
                     "src": "/lib/common/SysConfigIni.ts",
                     "dst": "/lib/common/SysConfigIni.ts",
                     "hostDst": "src/common/SysConfigIni.ts"
+                },
+                {
+                    "src": "/lib/common/TrustedPrograms.ts",
+                    "dst": "/lib/common/TrustedPrograms.ts",
+                    "hostDst": "src/common/TrustedPrograms.ts"
                 },
                 {
                     "src": "/lib/common/VfsText.ts",
@@ -384,6 +404,11 @@
                     "hostDst": "src/mirror/sbin/transpile.ts"
                 },
                 {
+                    "src": "/usr/bin/tbuild.ts",
+                    "dst": "/usr/bin/tbuild.ts",
+                    "hostDst": "src/mirror/usr/bin/tbuild.ts"
+                },
+                {
                     "src": "/hostsrc/kernel/devices/aux-devices/HttpServerDevice.ts",
                     "dst": "/var/lib/tpkg/stage/kernel/devices/aux-devices/HttpServerDevice.ts",
                     "hostDst": "src/kernel/devices/aux-devices/HttpServerDevice.ts"
@@ -422,6 +447,11 @@
                     "src": "/hostsrc/kernel/devices/KeyboardDevice.ts",
                     "dst": "/var/lib/tpkg/stage/kernel/devices/KeyboardDevice.ts",
                     "hostDst": "src/kernel/devices/KeyboardDevice.ts"
+                },
+                {
+                    "src": "/hostsrc/kernel/devices/Mqtnl2CounterStore.ts",
+                    "dst": "/var/lib/tpkg/stage/kernel/devices/Mqtnl2CounterStore.ts",
+                    "hostDst": "src/kernel/devices/Mqtnl2CounterStore.ts"
                 },
                 {
                     "src": "/hostsrc/kernel/devices/NullDevice.ts",
@@ -557,11 +587,6 @@
                     "src": "/hostsrc/userland/WorkerEntry.ts",
                     "dst": "/var/lib/tpkg/stage/userland/WorkerEntry.ts",
                     "hostDst": "src/userland/WorkerEntry.ts"
-                },
-                {
-                    "src": "/usr/bin/tbuild.ts",
-                    "dst": "/usr/bin/tbuild.ts",
-                    "hostDst": "src/mirror/usr/bin/tbuild.ts"
                 }
             ],
             "onAfterDownload": "/sbin/apply-update.ts"

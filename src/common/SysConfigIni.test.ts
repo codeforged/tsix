@@ -233,3 +233,20 @@ describe("SysConfigIni — kredensial broker di [iface.*] (SEC-21b)", () => {
         expect(text).not.toMatch(/^username|^password|^caFile/m);
     });
 });
+
+describe("SysConfigIni — networkCode MQTNL2 di [iface.*]", () => {
+    const CODE = "tsixnet2-aaaqeayeaudaocajbifqydiob4ibceqtcqkrmfyydenbwha5dypwgdonfe";
+    const WITH = BASE.replace("defaultPort = 1883\n", `defaultPort = 1883\nnetworkCode = ${CODE}\n`);
+
+    it("terbaca tanpa warning dan bertahan saat diformat ulang", () => {
+        const { config, warnings } = parseSysConfigIni(WITH);
+        expect(warnings).toEqual([]);
+        expect(config.network.interfaces[0].networkCode).toBe(CODE);
+        const again = parseSysConfigIni(formatSysConfigIni(config)).config;
+        expect(again.network.interfaces[0].networkCode).toBe(CODE);
+    });
+
+    it("konfigurasi tanpa networkCode tetap tanpa key itu", () => {
+        expect(formatSysConfigIni(parseSysConfigIni(BASE).config)).not.toMatch(/^networkCode/m);
+    });
+});

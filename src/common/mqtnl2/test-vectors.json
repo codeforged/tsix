@@ -16,7 +16,7 @@
       "name": "data-text",
       "topic": "mqtnl2/zsnifjngo2cvslb4axuymrxqte/kebun",
       "header": {
-        "type": 10,
+        "type": 0,
         "fmt": 0,
         "flags": 0,
         "instanceId": 16909060,
@@ -30,13 +30,13 @@
         "totalSize": 10
       },
       "payloadHex": "68616c6f206b6562756e",
-      "wireHex": "020a00000403020105000000000000000572756d6168056b6562756ee8031800010000000a00000044f1354201d34114a18fe75a57b8014dedd9b8348be4aad9dc1c"
+      "wireHex": "020000000403020105000000000000000572756d6168056b6562756ee8031800010000000a00000044f1354201d34114a18f0b6d1c49f35a521d435f34152c99d73f"
     },
     {
       "name": "data-bytes-session-flag",
       "topic": "mqtnl2/zsnifjngo2cvslb4axuymrxqte/kebun",
       "header": {
-        "type": 10,
+        "type": 0,
         "fmt": 1,
         "flags": 1,
         "instanceId": 2712847316,
@@ -50,7 +50,7 @@
         "totalSize": 96
       },
       "payloadHex": "80878e959ca3aab1b8bfc6cdd4dbe2e9f0f7fe050c131a21282f363d444b525960676e757c838a91989fa6adb4bbc2c9",
-      "wireHex": "020a0101d4c3b2a108070605040302010c6573702d72656c61792d3031056b6562756e6500e8030200010060000000032025c74a1b5e38b2829ae3aee4df5cbbfa044b6018a2423fa5ff9014aba512ef6ae0eb943f6e7e91adf80504a77a93f28981094aaf324bfab271a625bb0c05"
+      "wireHex": "02000101d4c3b2a108070605040302010c6573702d72656c61792d3031056b6562756e6500e8030200010060000000032025c74a1b5e38b2829ae3aee4df5cbbfa044b6018a2423fa5ff9014aba512ef6ae0eb943f6e7e91adf80504a77a938d0a67530ea27ddb028d4f1e72db2df4"
     },
     {
       "name": "broadcast-ping",

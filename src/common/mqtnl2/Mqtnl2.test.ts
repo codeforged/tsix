@@ -171,7 +171,12 @@ describe("frame + AEAD jaringan (§4–§6)", () => {
         v1[0] = 0x01;
         expect(openFrame(v1, topic, keyFor)).toEqual({ ok: false, reason: "malformed" });
         expect(openFrame(Buffer.alloc(10), topic, keyFor)).toEqual({ ok: false, reason: "malformed" });
-        expect(() => sealFrame(frame({ type: 0x99 }), keyFor("rumah"), topic)).toThrow();
+        expect(() => sealFrame(frame({ type: 0x100 }), keyFor("rumah"), topic)).toThrow();
+        // Flag aplikasi 1.x apa pun (mis. 0x0A firmware lama, 20 handshake) tetap diterima.
+        for (const t of [0x0a, 20, 0x99]) {
+            const r = openFrame(sealFrame(frame({ type: t }), keyFor("rumah"), topic), topic, keyFor);
+            expect(r.ok && r.frame.header.type).toBe(t);
+        }
         expect(() => sealFrame(frame({ flags: 0x80 }), keyFor("rumah"), topic)).toThrow();
         expect(() => sealFrame(frame({ src: "Rumah" }), keyFor("rumah"), topic)).toThrow();
         expect(() => sealFrame(frame({ fragIndex: 1, fragCount: 1 }), keyFor("rumah"), topic)).toThrow();

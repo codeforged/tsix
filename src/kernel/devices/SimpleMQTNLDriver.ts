@@ -11,6 +11,10 @@ import { MQTNLProtocolBinary } from "../../common/protocols/MQTNLProtocolBinary"
 import { MQTNLProtocolBinfeo } from "../../common/protocols/MQTNLProtocolBinfeo";
 import * as mqtt from "mqtt";
 import * as nodeFs from "fs";
+import { NetworkKeys, deriveNetwork, senderKey } from "../../common/mqtnl2/Mqtnl2Keys";
+import { FrameType, Flags as Mqtnl2Flags, Fmt, Mqtnl2Header, openFrame, sealFrame, unicastTopic } from "../../common/mqtnl2/Mqtnl2Frame";
+import { ReplayWindow } from "../../common/mqtnl2/ReplayWindow";
+import { Mqtnl2CounterStore } from "./Mqtnl2CounterStore";
 
 /** Kredensial broker untuk satu interface (SEC-21b). */
 export interface BrokerAuthOptions {
@@ -18,6 +22,31 @@ export interface BrokerAuthOptions {
   password?: string;
   /** Path HOST ke sertifikat CA (PEM). */
   caFile?: string;
+}
+
+/**
+ * MQTNL2 (SEC-21c, wiki/mqtnl2-spec.md). Ada = interface memakai namespace
+ * jaringan + AEAD jaringan + counter; tidak ada = MQTNL 1.x seperti dulu.
+ */
+export interface Mqtnl2Options {
+  /** networkSecret 32 byte (hasil decode kode bergabung `tsixnet2-…`). */
+  networkSecret: Buffer;
+  /** File HOST untuk instanceId + counter yang tidak pernah mundur. */
+  stateFile: string;
+}
+
+/** Ukuran fragmen MQTNL2: frame terbesar tetap < buffer MQTT ESP (6144 byte, spec §11). */
+const MQTNL2_FRAGMENT = 5120;
+
+interface Mqtnl2State {
+  keys: NetworkKeys;
+  store: Mqtnl2CounterStore;
+  replay: ReplayWindow;
+  senderKeys: Map<string, Buffer>;
+  topicPrefix: string;
+  addressConflict: boolean;
+  drops: { aead: number; replay: number; "foreign-network": number; malformed: number };
+  reassembly: Map<string, { total: number; parts: Map<number, Buffer>; timestamp: number; header: Mqtnl2Header }>;
 }
 
 /**
@@ -108,6 +137,9 @@ export class SimpleMQTNLDriver implements IDevice {
   // TX = payload SEBELUM dienkripsi, RX = payload SETELAH dekripsi (plaintext terbaca)
   private sniffers: Array<(sniff: any) => void> = [];
 
+  /** State MQTNL2; null = interface memakai MQTNL 1.x. */
+  private net: Mqtnl2State | null = null;
+
   /**
    * redactBrokerUrl(): URL broker untuk log/tampilan, tanpa `user:pass@`.
    * URL bisa memuat kredensial; log boot dan `getStats()` (dibaca userland,
@@ -122,11 +154,26 @@ export class SimpleMQTNLDriver implements IDevice {
     brokerUrl: string,
     localAddress: string,
     brokerAuth: BrokerAuthOptions = {},
+    mqtnl2?: Mqtnl2Options,
   ) {
     this.name = deviceName;
     this.brokerUrl = brokerUrl;
     this.brokerAuth = brokerAuth;
     this.localAddress = localAddress;
+
+    if (mqtnl2) {
+      const keys = deriveNetwork(mqtnl2.networkSecret);
+      this.net = {
+        keys,
+        store: new Mqtnl2CounterStore(mqtnl2.stateFile),
+        replay: new ReplayWindow(4096),
+        senderKeys: new Map(),
+        topicPrefix: `mqtnl2/${keys.networkIdText}/`,
+        addressConflict: false,
+        drops: { aead: 0, replay: 0, "foreign-network": 0, malformed: 0 },
+        reassembly: new Map(),
+      };
+    }
 
     // Daftarkan instance untuk lookup loopback
     SimpleMQTNLDriver.instances.push(this);
@@ -197,6 +244,13 @@ export class SimpleMQTNLDriver implements IDevice {
             `Interface address '${this.localAddress}' contains an MQTT topic character (+ # /); packets for it cannot be received.`,
           );
         }
+        if (this.net) {
+          // MQTNL2: tepat dua topik di namespace jaringan (spec §3.4).
+          this.client?.subscribe(`${this.net.topicPrefix}${this.localAddress}`);
+          this.client?.subscribe(`${this.net.topicPrefix}*`);
+          this.startAddrProbe();
+          return;
+        }
         for (const proto of this.protocols) {
           const prefix = proto.getTopicPrefix();
           this.client?.subscribe(`${prefix}${this.localAddress}`);
@@ -217,6 +271,10 @@ export class SimpleMQTNLDriver implements IDevice {
   }
 
   private handleIncomingMessage(topic: string, message: Buffer | string) {
+    if (this.net) {
+      this.handleMqtnl2Message(topic, Buffer.isBuffer(message) ? message : Buffer.from(message, "utf8"));
+      return;
+    }
     try {
       let packet: any;
 
@@ -493,6 +551,11 @@ export class SimpleMQTNLDriver implements IDevice {
   private cleanupExpiredPackets() {
     const now = Date.now();
     const ttl = 30000; // 30 seconds for abandoned chunks
+    if (this.net) {
+      for (const [key, entry] of this.net.reassembly.entries()) {
+        if (now - entry.timestamp > ttl) this.net.reassembly.delete(key);
+      }
+    }
     for (const [key, session] of this.receivedPackets.entries()) {
       if (now - session.timestamp > ttl) {
         this.logger.warn(
@@ -670,6 +733,10 @@ export class SimpleMQTNLDriver implements IDevice {
       payload = JSON.stringify(payload);
     }
 
+    if (this.net) {
+      return this.sendMqtnl2(address, port, payload, flag, srcPort, localTarget);
+    }
+
     // --- PROTOCOL SELECTION ---
     // Prioritas:
     //   1. Override per-port EKSPLISIT (portProtocols — dipasang NetSocket
@@ -819,8 +886,358 @@ export class SimpleMQTNLDriver implements IDevice {
     return true;
   }
 
+  // ==================== MQTNL2 (SEC-21c, wiki/mqtnl2-spec.md) ====================
+
+  private mqtnl2SenderKey(src: string): Buffer {
+    const net = this.net!;
+    let key = net.senderKeys.get(src);
+    if (!key) {
+      key = senderKey(net.keys.networkKey, src);
+      if (net.senderKeys.size >= 1024) net.senderKeys.delete(net.senderKeys.keys().next().value as string);
+      net.senderKeys.set(src, key);
+    }
+    return key;
+  }
+
+  private mqtnl2Drop(reason: keyof Mqtnl2State["drops"], topic: string, src?: string) {
+    const net = this.net!;
+    net.drops[reason]++;
+    this.logger.debug(`[MQTNL2] drop ${reason} on ${topic}${src ? ` (src ${src})` : ""}`);
+    this.emitSniff({
+      type: "NET_DROP",
+      iface: this.name,
+      timestamp: Date.now(),
+      reason,
+      topic,
+      srcAddress: src,
+      networkId: net.keys.networkIdText,
+    });
+  }
+
+  /** Frame dari broker: verifikasi PALING AWAL, sebelum apa pun (spec §6). */
+  private handleMqtnl2Message(topic: string, raw: Buffer) {
+    const net = this.net!;
+    try {
+      if (!topic.startsWith(net.topicPrefix)) return this.mqtnl2Drop("foreign-network", topic);
+      const r = openFrame(raw, topic, (src) => this.mqtnl2SenderKey(src));
+      if (!r.ok) return this.mqtnl2Drop(r.reason, topic, r.header?.src);
+      const h = r.frame.header;
+      if (topic !== `${net.topicPrefix}${h.dst}`) return this.mqtnl2Drop("malformed", topic, h.src);
+      const replayKey = `${h.src}|${h.instanceId}`;
+      if (!net.replay.check(replayKey, h.counter)) return this.mqtnl2Drop("replay", topic, h.src);
+      net.replay.accept(replayKey, h.counter);
+      // Gema frame milik sendiri (broadcast / probe yang kembali dari broker).
+      if (h.src === this.localAddress && h.instanceId === net.store.instanceId) return;
+      this.rxBytes += raw.length;
+      this.mqtnl2Receive(h, r.frame.payload, raw);
+    } catch (e: any) {
+      this.logger.error(`MQTNL2 frame error on ${topic}: ${e.message}`);
+    }
+  }
+
+  /** Frame terverifikasi (atau loopback lokal): ADDR_*, filter alamat, reassembly. */
+  private mqtnl2Receive(h: Mqtnl2Header, payload: Buffer, raw?: Buffer) {
+    const net = this.net!;
+
+    if (h.type === FrameType.ADDR_PROBE) {
+      // Anggota lain ingin memakai alamat kita → beri tahu (spec §7).
+      if (payload.toString("utf8") === this.localAddress && h.instanceId !== net.store.instanceId && !net.addressConflict) {
+        const owner = Buffer.alloc(4);
+        owner.writeUInt32LE(net.store.instanceId >>> 0);
+        this.logger.warn(`[MQTNL2] Alamat '${this.localAddress}' diminta instance lain (${h.instanceId.toString(16)}); kirim ADDR_CONFLICT.`);
+        this.emitMqtnl2Frame(this.localAddress, FrameType.ADDR_CONFLICT, Fmt.BYTES, 0, owner, 0, 0, 1, 0, owner.length);
+      }
+      return;
+    }
+    if (h.type === FrameType.ADDR_CONFLICT) {
+      if (h.dst === this.localAddress && h.src === this.localAddress && h.instanceId !== net.store.instanceId) {
+        if (!net.addressConflict) {
+          this.logger.error(
+            `[MQTNL2] ALAMAT GANDA: '${this.localAddress}' sudah dipakai node lain di jaringan ini. ` +
+              `Interface ${this.name} berhenti mengirim; ganti alamat (hostname) node ini.`,
+          );
+        }
+        net.addressConflict = true;
+      }
+      return;
+    }
+
+    if (h.dst !== this.localAddress && h.dst !== "*") return;
+
+    let assembled: Buffer;
+    if (h.fragCount === 1) {
+      assembled = payload;
+    } else {
+      const key = `${h.src}|${h.instanceId}|${h.srcPort}->${h.dstPort}|${h.totalSize}|${h.fragCount}`;
+      let entry = net.reassembly.get(key);
+      if (!entry) {
+        entry = { total: h.fragCount, parts: new Map(), timestamp: Date.now(), header: h };
+        net.reassembly.set(key, entry);
+      }
+      entry.parts.set(h.fragIndex, payload);
+      entry.timestamp = Date.now();
+      if (entry.parts.size < entry.total) return;
+      net.reassembly.delete(key);
+      assembled = Buffer.concat([...entry.parts.entries()].sort((a, b) => a[0] - b[0]).map((e) => e[1]));
+      if (assembled.length !== h.totalSize) {
+        this.logger.warn(`[MQTNL2] reassembly ${key}: ukuran ${assembled.length} != ${h.totalSize}, dibuang`);
+        return;
+      }
+    }
+    this.mqtnl2Deliver(h, assembled, raw);
+  }
+
+  /** Lapisan sesi per port + sniffer + ping + dispatch (semantik sama dengan 1.x). */
+  private mqtnl2Deliver(h: Mqtnl2Header, assembled: Buffer, raw?: Buffer) {
+    const net = this.net!;
+    const isBytes = h.fmt === Fmt.BYTES;
+    const dstPort = h.dstPort;
+    const portSec = this.portSecurity.get(dstPort) || this.security;
+
+    let data: any;
+    let decrypted = false;
+    if (isBytes) {
+      if (portSec.hasSessionKey()) {
+        const rawFn = (portSec as any).securePacketInRawBuffer;
+        if (typeof rawFn === "function") {
+          const b = rawFn.call(portSec, assembled);
+          if (b && b.length > 0) {
+            data = b;
+            decrypted = true;
+          }
+        }
+        if (data === undefined) {
+          const s = portSec.securePacketInRaw(assembled);
+          if (s) {
+            data = s;
+            decrypted = true;
+          }
+        }
+      } else {
+        // Tanpa kunci sesi: teks valid → string, selain itu Buffer utuh (sama dengan 1.x).
+        const utf8 = assembled.toString("utf8");
+        data = Buffer.from(utf8, "utf8").equals(assembled) ? utf8 : assembled;
+      }
+    } else {
+      data = portSec.securePacketIn(assembled.toString("utf8"));
+      decrypted = portSec.hasSessionKey() && !!data;
+    }
+
+    if (!data && assembled.length > 0) {
+      this.logger.warn(`[SECURITY] Session decryption failed for frame from ${h.src}:${h.srcPort} to port ${dstPort}.`);
+      return;
+    }
+
+    this.emitSniff({
+      type: "NET_SNIFF",
+      dir: "RX",
+      iface: this.name,
+      timestamp: Date.now(),
+      srcAddress: h.src,
+      srcPort: h.srcPort,
+      dstAddress: h.dst,
+      dstPort,
+      flag: h.type,
+      protocol: isBytes ? "MQTNL2/bytes" : "MQTNL2/text",
+      size: Buffer.isBuffer(data) ? data.length : String(data || "").length,
+      data: Buffer.isBuffer(data) ? data.toString("utf8") : data,
+      // `raw` = frame di wire (ciphertext jaringan). Sniffer non-root hanya dapat ini.
+      raw: raw ? raw.toString("hex") : undefined,
+      decrypted,
+      networkId: net.keys.networkIdText,
+      instanceId: h.instanceId,
+      counter: h.counter.toString(),
+      fmt: h.fmt,
+    });
+
+    const pkt = { header: { srcAddress: h.src, srcPort: h.srcPort } };
+    if (h.type === PacketFlags.FLAG_PING_REQUEST && dstPort === 65535) {
+      this.reply(pkt, "", PacketFlags.FLAG_PING_REPLY);
+      return;
+    }
+    if (h.type === PacketFlags.FLAG_BROADCAST_PING && dstPort === 65534) {
+      this.reply(pkt, "TSIX Node", PacketFlags.FLAG_BROADCAST_REPLY);
+      return;
+    }
+    if (h.type === PacketFlags.FLAG_PING_REQUEST && this.onMessageHandlers.has(dstPort)) {
+      this.reply(pkt, "", PacketFlags.FLAG_PING_REPLY);
+      return;
+    }
+
+    const handler = this.onMessageHandlers.get(dstPort);
+    if (handler) {
+      handler({
+        src: h.src,
+        port: h.srcPort,
+        localPort: dstPort,
+        data,
+        isBinary: isBytes,
+        flag: h.type,
+        ts: Date.now(),
+      });
+    }
+  }
+
+  /** Kirim satu frame MQTNL2 (sudah difragmentasi) ke broker atau loopback lokal. */
+  private emitMqtnl2Frame(
+    dst: string,
+    type: number,
+    fmt: number,
+    flags: number,
+    chunk: Buffer,
+    srcPort: number,
+    dstPort: number,
+    fragCount: number,
+    fragIndex: number,
+    totalSize: number,
+    localTarget?: SimpleMQTNLDriver,
+  ): Buffer | null {
+    const net = this.net!;
+    const header: Mqtnl2Header = {
+      type: type & 0xff,
+      fmt,
+      flags,
+      instanceId: net.store.instanceId,
+      counter: net.store.next(),
+      src: this.localAddress,
+      dst,
+      srcPort,
+      dstPort,
+      fragCount,
+      fragIndex,
+      totalSize,
+    };
+    if (localTarget) {
+      // Loopback di proses yang sama: tidak lewat broker, jadi tidak perlu AEAD jaringan.
+      localTarget.mqtnl2Receive(header, chunk);
+      return null;
+    }
+    const topic = unicastTopic(net.keys.networkIdText, dst);
+    const wire = sealFrame({ header, payload: chunk }, this.mqtnl2SenderKey(this.localAddress), topic);
+    this.txBytes += wire.length;
+    this.client?.publish(topic, wire, { qos: 0, retain: false }, (err) => {
+      if (err) this.logger.error(`MQTT Publish error: ${err.message}`);
+    });
+    return wire;
+  }
+
+  private async sendMqtnl2(
+    address: string,
+    port: number,
+    payload: any,
+    flag: number,
+    srcPort: number,
+    localTarget?: SimpleMQTNLDriver,
+  ): Promise<boolean> {
+    const net = this.net!;
+    if (net.addressConflict) {
+      this.logger.error(`[MQTNL2] Interface ${this.name} tidak mengirim: alamat '${this.localAddress}' ganda di jaringan.`);
+      return false;
+    }
+    if (localTarget && !localTarget.net) {
+      this.logger.warn(`[MQTNL2] Loopback ke ${address} (MQTNL 1.x) tidak didukung dari interface MQTNL2.`);
+      return false;
+    }
+
+    // Format + lapisan sesi per port (pin protokol 1.x dipertahankan maknanya).
+    const pin = this.portProtocols.get(srcPort);
+    const portSec = this.portSecurity.get(srcPort) || this.security;
+    let bytes: boolean;
+    let session: boolean;
+    if (pin === "Binary") {
+      bytes = true; // OTA: byte persis, tanpa lapisan sesi
+      session = false;
+    } else if (pin === "Binfeo") {
+      bytes = true;
+      session = true;
+    } else if (pin === "JSON") {
+      bytes = false;
+      session = true;
+    } else {
+      bytes = Buffer.isBuffer(payload);
+      session = true;
+    }
+
+    let body: Buffer;
+    let sessionApplied = false;
+    if (bytes) {
+      const buf = Buffer.isBuffer(payload) ? payload : Buffer.from(String(payload), "utf8");
+      const enc = session && portSec.hasSessionKey() ? (portSec as any).securePacketOutRaw?.(buf) : undefined;
+      sessionApplied = Buffer.isBuffer(enc);
+      body = sessionApplied ? enc : buf;
+    } else {
+      const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+      body = Buffer.from(portSec.securePacketOut(text), "utf8");
+      sessionApplied = portSec.hasSessionKey();
+    }
+
+    const chunks: Buffer[] = [];
+    if (body.length === 0) chunks.push(Buffer.alloc(0));
+    for (let i = 0; i < body.length; i += MQTNL2_FRAGMENT) chunks.push(body.subarray(i, i + MQTNL2_FRAGMENT));
+
+    const fmt = bytes ? Fmt.BYTES : Fmt.TEXT;
+    const flags = sessionApplied ? Mqtnl2Flags.SESSION_ENCRYPTED : 0;
+    let firstWire: Buffer | null = null;
+    try {
+      for (let i = 0; i < chunks.length; i++) {
+        const w = this.emitMqtnl2Frame(address, flag, fmt, flags, chunks[i], srcPort, port, chunks.length, i, body.length, localTarget);
+        if (i === 0) firstWire = w;
+      }
+    } catch (e: any) {
+      this.logger.error(`[MQTNL2] gagal mengirim ke ${address}: ${e.message}`);
+      return false;
+    }
+
+    this.emitSniff({
+      type: "NET_SNIFF",
+      dir: "TX",
+      iface: this.name,
+      timestamp: Date.now(),
+      srcAddress: this.localAddress,
+      srcPort,
+      dstAddress: address,
+      dstPort: port,
+      flag,
+      protocol: bytes ? "MQTNL2/bytes" : "MQTNL2/text",
+      size: Buffer.isBuffer(payload) ? payload.length : String(payload).length,
+      data: Buffer.isBuffer(payload) ? payload.toString("utf8") : payload,
+      raw: firstWire ? firstWire.toString("hex") : undefined,
+      decrypted: portSec.hasSessionKey(),
+      networkId: net.keys.networkIdText,
+      instanceId: net.store.instanceId,
+      fmt,
+    });
+    return true;
+  }
+
+  /** ADDR_PROBE x3, jarak 1 detik, saat interface tersambung (spec §7). */
+  private startAddrProbe() {
+    const probe = Buffer.from(this.localAddress, "utf8");
+    for (let i = 0; i < 3; i++) {
+      const t = setTimeout(() => {
+        if (!this.net || this.net.addressConflict) return;
+        try {
+          this.emitMqtnl2Frame("*", FrameType.ADDR_PROBE, Fmt.TEXT, 0, probe, 0, 0, 1, 0, probe.length);
+        } catch (e: any) {
+          this.logger.error(`[MQTNL2] ADDR_PROBE gagal: ${e.message}`);
+        }
+      }, i * 1000);
+      (t as any).unref?.();
+    }
+  }
+
   public getStats() {
     return {
+      ...(this.net
+        ? {
+            mqtnl2: {
+              networkId: this.net.keys.networkIdText,
+              instanceId: this.net.store.instanceId,
+              addressConflict: this.net.addressConflict,
+              drops: { ...this.net.drops },
+            },
+          }
+        : {}),
       deviceName: this.name,
       address: this.localAddress,
       broker: SimpleMQTNLDriver.redactBrokerUrl(this.brokerUrl),

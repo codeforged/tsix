@@ -16,8 +16,13 @@ export const TAG_BYTES = 16;
 export const MAX_ADDRESS = 31;
 export const FIXED_HEADER = 16; // ver..counter
 
+/**
+ * `type` = nilai PacketFlags 1.x apa adanya (0..255): aplikasi memakai flag
+ * sendiri (transfer file 10–14, handshake 20–22, firmware lama mengirim data
+ * dengan 0x0A). Driver hanya menafsirkan ping dan ADDR_*; sisanya diteruskan.
+ */
 export const FrameType = {
-    DATA: 0x0a,
+    DATA: 0x00,
     PING_REQUEST: 0x01,
     PING_REPLY: 0x02,
     BROADCAST_PING: 0x03,
@@ -25,7 +30,7 @@ export const FrameType = {
     ADDR_PROBE: 0x20,
     ADDR_CONFLICT: 0x21,
 } as const;
-const KNOWN_TYPES: Set<number> = new Set(Object.values(FrameType));
+const isTypeByte = (t: number) => Number.isInteger(t) && t >= 0 && t <= 0xff;
 
 export const Fmt = { TEXT: 0x00, BYTES: 0x01 } as const;
 
@@ -72,7 +77,7 @@ export function nonceOf(instanceId: number, counter: bigint): Buffer {
 export function encodeHeader(h: Mqtnl2Header): Buffer {
     if (!isValidAddress(h.src)) throw new Error(`alamat src tidak valid: ${h.src}`);
     if (!isValidAddress(h.dst, true)) throw new Error(`alamat dst tidak valid: ${h.dst}`);
-    if (!KNOWN_TYPES.has(h.type)) throw new Error(`type tidak dikenal: ${h.type}`);
+    if (!isTypeByte(h.type)) throw new Error(`type harus 0..255: ${h.type}`);
     if (h.fmt !== Fmt.TEXT && h.fmt !== Fmt.BYTES) throw new Error(`fmt tidak dikenal: ${h.fmt}`);
     if ((h.flags & ~KNOWN_FLAGS) !== 0) throw new Error(`flags tidak dikenal: ${h.flags}`);
     if (h.fragCount < 1 || h.fragIndex >= h.fragCount) throw new Error("fragIndex/fragCount tidak valid");
@@ -115,7 +120,7 @@ export function decodeHeader(frame: Buffer): { header: Mqtnl2Header; headerLengt
         const type = frame.readUInt8(o++);
         const fmt = frame.readUInt8(o++);
         const flags = frame.readUInt8(o++);
-        if (!KNOWN_TYPES.has(type) || (fmt !== Fmt.TEXT && fmt !== Fmt.BYTES) || (flags & ~KNOWN_FLAGS) !== 0) return null;
+        if ((fmt !== Fmt.TEXT && fmt !== Fmt.BYTES) || (flags & ~KNOWN_FLAGS) !== 0) return null;
         const instanceId = frame.readUInt32LE(o);
         o += 4;
         const counter = frame.readBigUInt64LE(o);

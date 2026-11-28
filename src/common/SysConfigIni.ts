@@ -100,6 +100,10 @@ const IFACE_SCHEMA: Record<string, Kind> = {
     username: "string",
     password: "string",
     caFile: "string",
+    // Kode bergabung jaringan MQTNL2 (`tsixnet2-…`, wiki/mqtnl2-spec.md §3.3).
+    // Ada = interface memakai MQTNL2; tidak ada = MQTNL 1.x. Setara password:
+    // file yang memuatnya wajib 0600.
+    networkCode: "string",
 };
 
 /**
@@ -363,6 +367,7 @@ export function parseSysConfigIni(content: string): SysConfigParseResult {
                 else if (key === "username") iface.username = String(value);
                 else if (key === "password") iface.password = String(value);
                 else if (key === "caFile") iface.caFile = String(value);
+                else if (key === "networkCode") iface.networkCode = String(value);
                 else iface.broker = String(value);
             }
             interfaces.push(iface);
@@ -593,6 +598,7 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         if (iface.username) rows.push(["username", iface.username]);
         if (iface.password) rows.push(["password", iface.password]);
         if (iface.caFile) rows.push(["caFile", iface.caFile]);
+        if (iface.networkCode) rows.push(["networkCode", iface.networkCode]);
         pushSection(out, `${IFACE_PREFIX}${iface.deviceName}`, rows);
     }
 
