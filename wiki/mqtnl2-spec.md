@@ -116,7 +116,7 @@ offset  ukuran  field
 .       2       fragCount    >= 1
 .       2       fragIndex    < fragCount
 .       4       totalSize    ukuran payload utuh (sebelum fragmentasi)
-.       ...     ciphertext   payload fragmen ini, dienkripsi networkKey
+.       ...     ciphertext   payload fragmen ini, dienkripsi senderKey(src) (§5)
 akhir   16      tag          Poly1305
 ```
 
