@@ -1,6 +1,7 @@
 # Spesifikasi MQTNL2 (draf untuk review)
 
-> Status: **DRAF v0.1 (2026-11-28)**, belum diimplementasikan. Dokumen ini adalah
+> Status: **v0.1 (2026-11-28)**. Sudah diimplementasikan di node TSIX (kernel 0.4.0) dan
+> firmware `tsixlib`; app Flutter menyusul. Dokumen ini adalah
 > kontrak bersama untuk tiga implementasi: TSIX (driver `SimpleMQTNLDriver`),
 > firmware `tsixlib` (ESP8266/ESP32), dan app dashboard Flutter. Semua angka byte
 > di bawah **little-endian**, sama seperti format MQTNL 1.x.
@@ -9,7 +10,7 @@
 
 | Tujuan | Lapisan |
 |---|---|
-| Node/device milik jaringan berbeda di broker yang sama tidak saling bertemu (tidak ada tabrakan nama) | Namespace (§3) |
+| Node MQTNL milik jaringan berbeda di broker yang sama tidak saling bertemu (tidak ada tabrakan nama) | Namespace (§3) |
 | Orang di broker yang tidak memegang kode bergabung tidak bisa membaca, menyuntik, mengubah, atau memutar ulang frame | AEAD jaringan + counter (§4–§6) |
 | Dua node bernama sama di **dalam** satu jaringan terdeteksi saat boot | `ADDR_PROBE` (§7) |
 | Paket sesi yang direkam tidak bisa diputar ulang oleh sesama anggota jaringan | Anti-replay sesi, SEC-09 (§8) |
@@ -20,7 +21,16 @@ dicadangkan (§3.2) supaya bisa ditambahkan tanpa mengubah frame.
 
 ## 2. Istilah
 
-- **Jaringan**: sekumpulan node TSIX, device ESP, dan app yang memegang `networkSecret` yang sama.
+- **Node TSIX**: satu instalasi platform TSIX. Berjalan di atas Windows, Linux, atau macOS,
+  di PC, laptop, server, sampai STB bekas berbasis Linux. Satu node TSIX bisa punya
+  beberapa interface MQTNL (`smqtnl0`, `smqtnl1`, …), dan tiap interface adalah satu node
+  MQTNL dengan alamatnya sendiri.
+- **Node MQTNL**: satu individu jaringan yang berbicara protokol MQTNL (1.x atau 2) dan punya
+  satu alamat. Contoh: interface sebuah node TSIX, device ESP32/ESP8266 (firmware `tsixlib`),
+  atau app Android (dashboard Flutter). Di dokumen ini "pengirim" dan "penerima" selalu
+  berarti node MQTNL.
+- **Jaringan**: sekumpulan node MQTNL yang memegang `networkSecret` yang sama. Node MQTNL
+  di broker yang sama tetapi berbeda jaringan tidak saling melihat.
 - **Kode bergabung**: `networkSecret` dalam bentuk teks/QR (§3.3). Setara password jaringan.
 - **Instance**: satu "kehidupan" pengirim. ID acak 32-bit (`instanceId`) dibuat sekali dan
   disimpan permanen (node: file; ESP: NVS/EEPROM). Mirip MAC address, tapi acak.
@@ -72,7 +82,7 @@ sama lewat QR. Kode bergabung disimpan:
 - **ESP**: `secrets.h` (`TSIX_NETWORK_CODE`).
 - **App**: secure storage.
 
-State pengirim node (`instanceId` + blok counter, §5.1): `.mqtnl2-state/<device>.json` di
+State pengirim node TSIX (`instanceId` + blok counter per interface, §5.1): `.mqtnl2-state/<iface>.json` di
 direktori kerja TSIX (host, 0600, di-ignore git), **sengaja di luar image**: memulihkan
 `system.db` dari backup tidak boleh memundurkan counter (nonce terulang membongkar AEAD).
 Menghapus berkas ini aman (instanceId baru).
@@ -141,7 +151,7 @@ Pemetaan kanal 1.x di firmware (`tsixlib`):
 | 1.1 Binary/OTA (`sendRaw`) | BYTES | 0 | `onRawMessage` |
 | 1.2 Binfeo (`sendBinfeo`) | BYTES | 1 | `onBinfeoMessage` |
 
-Untuk TEXT, device tetap memakai deteksi hex seperti 1.x (aplikasi node bisa mengenkripsi
+Untuk TEXT, device tetap memakai deteksi hex seperti 1.x (aplikasi di node TSIX bisa mengenkripsi
 sendiri tanpa memasang kunci di driver). Untuk BYTES, bit0 memilih Binfeo atau Raw, jadi
 pengirim **wajib** menyetelnya dengan benar. Driver node menyetelnya bila lapisan sesi
 diterapkan. Device tidak merakit fragmen: payload ke device maksimal 5120 byte per frame.
@@ -256,10 +266,11 @@ Hak akses sniffer mengikuti SEC-34.
 
 ## 11. Batasan ukuran (ESP)
 
-- Buffer MQTT `tsixlib`: 6144 byte. Frame terbesar ke device = 4096 (chunk OTA) + 46 + dua
-  alamat (≤ 62) = ≤ 4204 byte → aman.
-- Pengirim node memecah payload ke fragmen ≤ 32 KiB untuk node lain, dan ≤ 4 KiB bila tujuan
-  adalah device (ditandai di konfigurasi interface / daftar device Lantana).
+- Buffer MQTT `tsixlib`: 6144 byte. Node TSIX memecah payload ke fragmen 5120 byte, jadi
+  frame terbesar = 5120 + 46 + dua alamat (≤ 126) ≈ 5292 byte, ditambah topik → muat.
+- Chunk OTA (4096 byte) selalu satu frame.
+- Device ESP tidak merakit fragmen (§4.2): pesan ke device harus ≤ 5120 byte. Fragmen
+  ke device dibuang dan dihitung (`dropFragmented`).
 
 ## 12. Migrasi
 
