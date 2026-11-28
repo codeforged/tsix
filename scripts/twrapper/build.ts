@@ -3,6 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { BKFS } from "../../src/vfs/BKFS";
+import { scrubSysconfigForDistro } from "../lib/distro-sysconfig";
 import { populateRootfs } from "../lib/rootfs-image";
 
 interface PackageItem {
@@ -63,6 +64,7 @@ const INSTALLER_FILES = [
     "scripts/lib/fresh-fstab.ts",
     "scripts/lib/hostname.ts",
     "scripts/lib/rootfs-image.ts",
+    "scripts/lib/sysconfig-file.ts",
     "scripts/lib/text-file.ts",
     "scripts/lib/user-account.ts",
     "src/main.ts",
@@ -312,7 +314,8 @@ function readKernelVersion(): string {
  * dan gaya EOL tidak diubah.
  */
 function transformSysconfig(bytes: Buffer, recipe: Recipe, kernelVersion: string, noMirror: boolean = false): Buffer {
-    const text = bytes.toString("utf8");
+    // Rahasia & identitas node builder tidak boleh ikut paket distro (SEC-21b/c).
+    const text = scrubSysconfigForDistro(bytes.toString("utf8"));
     const eol = text.includes("\r\n") ? "\r\n" : "\n";
     const lines = text.split(/\r?\n/);
     // Kunci yang diganti, per bagian.
