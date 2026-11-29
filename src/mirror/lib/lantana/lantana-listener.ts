@@ -438,6 +438,7 @@ export class LantanaListener {
                 }
 
                 const plain = agent.securePacketIn(String(msg.payload || ""));
+                if (!plain && agent.lastInFailure === "replay") return; // AUTH yang diputar ulang: abaikan (SEC-09)
                 if (!plain) {
                     await this.sendNack(fd, port, endpoint, agent, LantanaError.UNAUTHENTICATED, "payload auth tidak bisa didekripsi");
                     return;
@@ -502,6 +503,13 @@ export class LantanaListener {
         else if (typeof data === "string") cipher = Buffer.from(data.trim(), "hex");
 
         const plain = cipher ? agent.securePacketInRawBuffer(cipher) : null;
+        if (cipher && !plain && agent.lastInFailure === "replay") {
+            // Ditolak anti-replay lapisan sesi (SEC-09): sama seperti duplikat di
+            // bawah, dibuang diam-diam. NACK di sini akan membuat replay penyadap
+            // memaksa device handshake ulang terus-menerus.
+            await this.warnReplay(sessionId);
+            return;
+        }
         if (!cipher || !plain) {
             await this.sendNack(fd, port, endpoint, agent, LantanaError.UNAUTHENTICATED, "payload tidak bisa didekripsi");
             return;

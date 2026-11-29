@@ -163,3 +163,29 @@ describe("tsshd start", () => {
         expect(lib.fs.readFile).not.toHaveBeenCalled();
     });
 });
+
+describe("tsshd anti-replay (SEC-09)", () => {
+    it("paket DATA yang diputar ulang tidak ditulis ke shell untuk kedua kalinya", async () => {
+        const lib = makeLib();
+        lib.shell.write = vi.fn(async () => true);
+        const d = makeDaemon();
+        const raw = { src: "client", port: 4600, localPort: 24 };
+        const sid = `${raw.src}:${raw.port}`;
+        const send = async (opcode: TSSHOpcode, payload?: any) => {
+            const pkt = TSSHProtocol.unpack(TSSHProtocol.pack(opcode, TSSHChannel.CONTROL, payload));
+            await d.handlePacket(lib, 3, sid, raw, pkt);
+        };
+        await send(TSSHOpcode.HANDSHAKE_REQ);
+        const key = SecurityAgent.generateSessionKey();
+        await send(TSSHOpcode.KEY_EXCHANGE, SecurityAgent.encryptWithPublicKey(keys.publicKey, key));
+        const agent = new SecurityAgent();
+        agent.setSessionKey(key);
+        await send(TSSHOpcode.CONNECT_REQ, agent.securePacketOut(""));
+
+        const data = agent.securePacketOut("rm -rf /tmp/x\n");
+        await send(TSSHOpcode.DATA, data);
+        await send(TSSHOpcode.DATA, data); // replay oleh penyadap
+        expect(lib.shell.write).toHaveBeenCalledTimes(1);
+        expect(lib.shell.write).toHaveBeenCalledWith(42, "rm -rf /tmp/x\n");
+    });
+});

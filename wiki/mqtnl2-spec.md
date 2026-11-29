@@ -222,15 +222,28 @@ jaringan baru tertutup oleh SEC-21d.
 
 Format wire **tidak berubah ukurannya**: `IV (12) || tag (16) || ciphertext`. Yang berubah:
 
-- IV tidak lagi acak penuh, melainkan `agentInstance (4) || counter (8)`. `agentInstance`
-  acak per objek agent (per sesi); counter naik per pesan.
-- Penerima menyimpan jendela anti-replay per `agentInstance` (counter tertinggi + bitmap 64)
-  dan menolak counter yang sudah terlihat. `securePacketIn*()` mengembalikan kegagalan untuk
-  replay, sama seperti kegagalan dekripsi.
+- IV tidak lagi acak penuh, melainkan `instance (8, acak per objek agent) || counter (4, LE)`.
+  Counter naik per pesan; bila habis (2^32), agent memilih instance baru. Kunci sesi baru
+  (`setSessionKey`) juga mengganti instance dan mengosongkan jendela penerima.
+- **Kenapa instance 64-bit, bukan 32-bit**: kunci statis (`TSIX_API_KEY` di ESP, `netfsd --key`,
+  PSK tunnel) dipakai ulang lintas restart, dan setiap restart membuat agent baru dengan counter
+  dari 0. Dengan instance 32-bit acak, ribuan restart sepanjang umur kunci memberi peluang
+  tabrakan sekitar 1 %, yaitu nonce terulang pada ChaCha20-Poly1305. Dengan 64-bit, peluangnya
+  bisa diabaikan.
+- Penerima menyimpan jendela anti-replay per instance pengirim (counter tertinggi + bitmap 64,
+  maksimal 256 instance, LRU) dan menolak paket yang sudah pernah diterima atau lebih tua dari
+  jendela. Jendela hanya digeser SETELAH tag terverifikasi.
+- `securePacketIn*()` mengembalikan kegagalan (string kosong / `null`) untuk replay, sama seperti
+  dekripsi gagal. Alasannya ada di `agent.lastInFailure`: `"auth"`, `"replay"`, atau
+  `"malformed"`. Pemanggil yang membalas kegagalan dengan NACK (listener Lantana) membuang
+  replay diam-diam, supaya penyadap tidak bisa memaksa device handshake ulang terus-menerus.
+- Pengirim lama dengan IV acak penuh (firmware dan app sebelum versi ini) tetap diterima:
+  setiap paketnya menjadi "instance" sendiri, sehingga duplikat persisnya tetap ditolak selama
+  masih di dalam 256 instance terakhir.
 - Kunci sesi yang diturunkan per sesi (tssh, scp, tpkg, Lantana, dashboard) membuat rekaman
-  sesi lama tidak berlaku di sesi baru. Untuk kunci statis yang dipakai ulang lintas restart
-  (`netfsd --key`, PSK tunnel), replay **lintas restart oleh anggota jaringan** masih mungkin;
-  replay oleh orang luar sudah ditolak lapisan jaringan (§6 langkah 4). Ini batasan yang diterima.
+  sesi lama tidak berlaku di sesi baru. Untuk kunci statis yang dipakai ulang lintas restart,
+  replay **lintas restart oleh anggota jaringan** masih mungkin; replay oleh orang luar sudah
+  ditolak lapisan jaringan (§6 langkah 4). Ini batasan yang diterima.
 - API `SecurityAgent` tidak berubah; aplikasi tidak perlu diubah.
 
 ## 9. Handshake dashboard v2 (SEC-04)

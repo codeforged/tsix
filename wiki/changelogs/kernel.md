@@ -6,6 +6,14 @@
 
 ## 2026-11-29
 
+### Anti-replay di lapisan sesi (SEC-09)
+
+- **Versi:** kernel dan base-system `0.4.0.20261129.2`.
+- **Perubahan:** `SecurityAgent` memakai IV = instance (8 byte acak) || counter (4 byte) dan menolak
+  paket sesi yang diputar ulang (jendela 64 per instance). Format wire tidak berubah; pengirim lama
+  tetap diterima. Alasan penolakan tersedia di `agent.lastInFailure`; listener Lantana membuang
+  replay tanpa NACK. Driver tidak lagi mendekripsi paket yang sama dua kali. Rincian: spec §8.
+- **Oleh:** Claude · **Laporan:** kakang
 ### Konfigurasi node dua tahap: `bootloader.conf` (host) + `/etc/sysconfig.conf` (VFS)
 
 - **Versi:** kernel dan base-system `0.4.0.20261129.1`.

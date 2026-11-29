@@ -12,10 +12,98 @@ import { ISecurityAgent } from "./ISecurityAgent";
  * ("chacha20") di SimpleMQTNLDriver. Agent kustom lain bisa dibuat dengan
  * mengimplementasikan kontrak yang sama.
  */
+/** Lebar jendela anti-replay per instance pengirim (SEC-09). */
+const REPLAY_WIDTH = 64n;
+/** Jumlah instance pengirim yang diingat (LRU). Pengirim lama ber-IV acak = 1 instance per paket. */
+const REPLAY_MAX_INSTANCES = 256;
+
+export type InFailure = "none" | "auth" | "replay" | "malformed";
+
 export class SecurityAgent implements ISecurityAgent {
   private sessionKey: Buffer | null = null;
 
+  /**
+   * Lapisan sesi v2 (SEC-09, wiki/mqtnl2-spec.md §8). IV = instance (8 byte acak
+   * per agent) || counter (4 byte LE). Instance 64-bit, bukan 32-bit: kunci
+   * statis (TSIX_API_KEY, `netfsd --key`, PSK tunnel) dipakai ulang lintas
+   * restart, dan instance 32-bit acak cukup sering bertabrakan dalam ribuan
+   * restart → nonce terulang. Counter habis → instance baru.
+   */
+  private outInstance: Buffer = crypto.randomBytes(8);
+  private outCounter = 0;
+  /** Penerima: counter tertinggi + bitmap 64 per instance pengirim (LRU). */
+  private inWindows = new Map<string, { top: bigint; bitmap: bigint }>();
+  /**
+   * Alasan kegagalan dekripsi terakhir. Pemanggil yang membedakan replay dari
+   * kunci salah (mis. Lantana listener: replay dibuang diam-diam, gagal
+   * autentikasi dibalas NACK) membaca ini setelah hasil kosong/null.
+   */
+  public lastInFailure: InFailure = "none";
+
   constructor() {}
+
+  private nextIv(): Buffer {
+    if (this.outCounter > 0xffffffff) {
+      this.outInstance = crypto.randomBytes(8);
+      this.outCounter = 0;
+    }
+    const iv = Buffer.alloc(12);
+    this.outInstance.copy(iv, 0);
+    iv.writeUInt32LE(this.outCounter++, 8);
+    return iv;
+  }
+
+  /** true = paket baru (sekaligus dicatat). Dipanggil SETELAH tag terverifikasi. */
+  private acceptIv(iv: Buffer): boolean {
+    const key = iv.subarray(0, 8).toString("hex");
+    const counter = BigInt(iv.readUInt32LE(8));
+    const w = this.inWindows.get(key);
+    if (!w) {
+      if (this.inWindows.size >= REPLAY_MAX_INSTANCES) {
+        this.inWindows.delete(this.inWindows.keys().next().value as string);
+      }
+      this.inWindows.set(key, { top: counter, bitmap: 1n });
+      return true;
+    }
+    this.inWindows.delete(key); // LRU: pindah ke belakang
+    this.inWindows.set(key, w);
+    if (counter > w.top) {
+      const shift = counter - w.top;
+      w.bitmap = shift >= REPLAY_WIDTH ? 1n : ((w.bitmap << shift) | 1n) & ((1n << REPLAY_WIDTH) - 1n);
+      w.top = counter;
+      return true;
+    }
+    const diff = w.top - counter;
+    if (diff >= REPLAY_WIDTH) return false;
+    const bit = 1n << diff;
+    if (w.bitmap & bit) return false;
+    w.bitmap |= bit;
+    return true;
+  }
+
+  /** Dekripsi + verifikasi + anti-replay. null bila gagal (alasan di lastInFailure). */
+  private openSession(data: Buffer): Buffer | null {
+    this.lastInFailure = "none";
+    if (data.length < 28) {
+      this.lastInFailure = "malformed";
+      return null;
+    }
+    const iv = data.subarray(0, 12);
+    let plain: Buffer;
+    try {
+      const decipher = crypto.createDecipheriv("chacha20-poly1305", this.sessionKey!, iv, { authTagLength: 16 });
+      decipher.setAuthTag(data.subarray(12, 28));
+      plain = Buffer.concat([decipher.update(data.subarray(28)), decipher.final()]);
+    } catch (_e) {
+      this.lastInFailure = "auth";
+      return null;
+    }
+    if (!this.acceptIv(Buffer.from(iv))) {
+      this.lastInFailure = "replay";
+      return null;
+    }
+    return plain;
+  }
 
   // --- RSA RSA RSA ---
 
@@ -86,6 +174,11 @@ export class SecurityAgent implements ISecurityAgent {
         throw new Error("ChaCha20 requires a 32-byte session key.");
       this.sessionKey = key;
     }
+    // Kunci baru = sesi baru: counter keluar dan jendela anti-replay mulai dari nol.
+    this.outInstance = crypto.randomBytes(8);
+    this.outCounter = 0;
+    this.inWindows.clear();
+    this.lastInFailure = "none";
   }
 
   /**
@@ -116,8 +209,8 @@ export class SecurityAgent implements ISecurityAgent {
     const dataBuffer = Buffer.isBuffer(data) ? data : Buffer.from(data, "utf8");
 
     if (this.sessionKey) {
-      // Airterm V2: ChaCha20-Poly1305
-      const iv = crypto.randomBytes(12);
+      // ChaCha20-Poly1305, IV = instance || counter (SEC-09)
+      const iv = this.nextIv();
       const cipher = crypto.createCipheriv(
         "chacha20-poly1305",
         this.sessionKey,
@@ -150,6 +243,7 @@ export class SecurityAgent implements ISecurityAgent {
         const raw = Buffer.from(data, "hex");
         return this.securePacketInRaw(raw);
       } catch (e) {
+        this.lastInFailure = "malformed";
         return "";
       }
     } else {
@@ -165,26 +259,8 @@ export class SecurityAgent implements ISecurityAgent {
 
     try {
       if (this.sessionKey) {
-        // Airterm V2: ChaCha20-Poly1305
-        if (data.length < 28) return ""; // Malformed (12 IV + 16 Tag)
-        const iv = data.subarray(0, 12);
-        const tag = data.subarray(12, 28);
-        const encrypted = data.subarray(28);
-
-        const decipher = crypto.createDecipheriv(
-          "chacha20-poly1305",
-          this.sessionKey,
-          iv,
-          {
-            authTagLength: 16,
-          },
-        );
-        decipher.setAuthTag(tag);
-        const decrypted = Buffer.concat([
-          decipher.update(encrypted),
-          decipher.final(),
-        ]);
-        return decrypted.toString("utf8");
+        const plain = this.openSession(data);
+        return plain ? plain.toString("utf8") : "";
       } else {
         // Fallback: Plain (Literal String)
         return data.toString("utf8");
@@ -202,22 +278,7 @@ export class SecurityAgent implements ISecurityAgent {
   public securePacketInRawBuffer(data: Buffer): Buffer | null {
     if (!data || data.length === 0) return null;
     if (!this.sessionKey) return data; // plain passthrough
-    try {
-      if (data.length < 28) return null; // Malformed (12 IV + 16 Tag)
-      const iv = data.subarray(0, 12);
-      const tag = data.subarray(12, 28);
-      const encrypted = data.subarray(28);
-      const decipher = crypto.createDecipheriv(
-        "chacha20-poly1305",
-        this.sessionKey,
-        iv,
-        { authTagLength: 16 },
-      );
-      decipher.setAuthTag(tag);
-      return Buffer.concat([decipher.update(encrypted), decipher.final()]);
-    } catch (_e) {
-      return null;
-    }
+    return this.openSession(data);
   }
 
   /**

@@ -186,6 +186,20 @@ describe("SimpleMQTNLDriver + MQTNL2", () => {
         expect(got[0]?.data).toBe("perintah");
     });
 
+    it("lapisan sesi: pesan biner KOSONG tetap sampai (tidak didekripsi dua kali lalu kena anti-replay, SEC-09)", async () => {
+        const a = makeDriver("rumah-e");
+        const b = makeDriver("kebun-e");
+        const key = "22".repeat(32);
+        a.drv.ioctl(0x1001, { port: 1000, sessionKey: key });
+        b.drv.ioctl(0x1001, { port: 24, sessionKey: key });
+        const got: any[] = [];
+        b.drv.registerHandler(24, (m) => got.push(m));
+        await a.drv.send("kebun-e", 24, Buffer.alloc(0), 0, 1000);
+        await a.drv.send("kebun-e", 24, Buffer.from([0x80, 0x01]), 0, 1000);
+        expect(got).toHaveLength(2);
+        expect(Buffer.isBuffer(got[1].data) && got[1].data.equals(Buffer.from([0x80, 0x01]))).toBe(true);
+    });
+
     it("PING_REQUEST ke port 65535 dijawab PING_REPLY (terenkripsi jaringan)", () => {
         const { client } = makeDriver("kebun-p");
         client.published.length = 0;

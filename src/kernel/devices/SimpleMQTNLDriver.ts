@@ -395,19 +395,21 @@ export class SimpleMQTNLDriver implements IDevice {
           // Ada session key utk port ini → coba decrypt otomatis.
           // Protocol biner TERSANDI (Binfeo, bukan OTA): dekripsi ke Buffer utuh
           // supaya byte >= 0x80 tidak rusak. OTA tetap jalur string (backward compat).
-          if (
-            !isRawOta &&
-            typeof (portSec as any).securePacketInRawBuffer === "function"
-          ) {
+          const tryRawBuffer =
+            !isRawOta && typeof (portSec as any).securePacketInRawBuffer === "function";
+          if (tryRawBuffer) {
             const rawBuf = (portSec as any).securePacketInRawBuffer(
               assembledPayload as Buffer,
             );
-            if (rawBuf && rawBuf.length > 0) {
+            // Buffer kosong = sukses (isi kosong); jangan dekripsi dua kali (SEC-09).
+            if (rawBuf) {
               decryptedPayload = rawBuf;
               actuallyDecrypted = true;
             }
           }
-          if (decryptedPayload === undefined) {
+          // Jalur string hanya bila jalur Buffer TIDAK dicoba: mencoba ulang paket
+          // yang sama akan ditolak anti-replay dan hanya menambah kerja.
+          if (decryptedPayload === undefined && !tryRawBuffer) {
             decryptedPayload = portSec.securePacketInRaw(
               assembledPayload as Buffer,
             );
@@ -1001,12 +1003,14 @@ export class SimpleMQTNLDriver implements IDevice {
         const rawFn = (portSec as any).securePacketInRawBuffer;
         if (typeof rawFn === "function") {
           const b = rawFn.call(portSec, assembled);
-          if (b && b.length > 0) {
+          // Buffer kosong = dekripsi SUKSES dengan isi kosong. Jangan coba dekripsi
+          // kedua kali: anti-replay (SEC-09) akan menolaknya sebagai replay.
+          if (b) {
             data = b;
             decrypted = true;
           }
         }
-        if (data === undefined) {
+        if (data === undefined && typeof rawFn !== "function") {
           const s = portSec.securePacketInRaw(assembled);
           if (s) {
             data = s;
