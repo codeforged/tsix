@@ -161,6 +161,20 @@ npm run tsix:install
 
 `README.md` distro juga dibuat otomatis dari isi recipe.
 
+### Default prompt installer (`installDefaults`, opsional)
+
+Karena paket distro tidak membawa jaringan builder, prompt broker di installer jatuh ke
+`mqtt://localhost`. Distro pribadi (mis. di LAN rumah) bisa menulis default-nya di recipe:
+
+```json
+"installDefaults": { "broker": "mqtt://192.168.1.204", "port": 1883 }
+```
+
+Builder menulisnya ke `src/install-defaults.conf` di paket; installer hanya memakainya
+sebagai **default prompt** (tidak menimpa konfigurasi yang sudah ada). Hanya `broker` dan
+`port` yang diterima; URL berisi kredensial (`user:password@`) ditolak, karena paket distro
+tidak boleh membawa rahasia. Distro publik sebaiknya tidak mengisi field ini.
+
 ### Konfigurasi boot distro (`src/bootloader.conf`)
 
 Paket distro hanya membawa `src/bootloader.conf`, dibangun dari `src/bootloader.conf`

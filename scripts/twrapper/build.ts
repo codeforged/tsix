@@ -4,6 +4,7 @@ import * as os from "os";
 import * as path from "path";
 import { BKFS } from "../../src/vfs/BKFS";
 import { bootloaderForDistro } from "../lib/distro-sysconfig";
+import { INSTALL_DEFAULTS_FILE, InstallDefaults, formatInstallDefaults, validateInstallDefaults } from "../lib/install-defaults";
 import { populateRootfs } from "../lib/rootfs-image";
 
 interface PackageItem {
@@ -36,6 +37,8 @@ interface Recipe {
     outputDirectory: string;
     installedPackages: string[];
     repositoryPackages: string[];
+    /** Default prompt installer (broker/port), tanpa rahasia. Lihat scripts/lib/install-defaults.ts. */
+    installDefaults?: InstallDefaults;
 }
 
 interface OutputFile {
@@ -65,6 +68,7 @@ const INSTALLER_FILES = [
     "scripts/lib/hostname.ts",
     "scripts/lib/rootfs-image.ts",
     "scripts/lib/sysconfig-file.ts",
+    "scripts/lib/install-defaults.ts",
     "scripts/lib/text-file.ts",
     "scripts/lib/user-account.ts",
     "src/main.ts",
@@ -128,6 +132,7 @@ function parseRecipe(value: any): Recipe {
             throw new Error(`Invalid package name in recipe: ${name}`);
         }
     }
+    value.installDefaults = validateInstallDefaults(value.installDefaults);
     return value as Recipe;
 }
 
@@ -514,6 +519,13 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
     // transformSysconfig() (bootloaderForDistro); jaringan/rahasia tidak ikut.
     const bootSource = fs.existsSync(path.join(ROOT, "src/bootloader.conf")) ? "src/bootloader.conf" : "src/sysconfig.conf";
     addSource(outputs, bootSource, "src/bootloader.conf");
+    if (Object.keys(recipe.installDefaults ?? {}).length > 0) {
+        outputs.set(`src/${INSTALL_DEFAULTS_FILE}`, {
+            bytes: Buffer.from(formatInstallDefaults(recipe.installDefaults!), "utf8"),
+            mode: 0o644,
+            sourcePath: "generated",
+        });
+    }
     for (const relative of walkFiles(path.join(ROOT, "src/common"))) {
         addSource(outputs, `src/common/${relative}`);
     }

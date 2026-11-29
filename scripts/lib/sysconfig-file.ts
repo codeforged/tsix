@@ -5,6 +5,7 @@ import { Config } from "../../src/common/Config";
 import { BKFS } from "../../src/vfs/BKFS";
 import { formatSysConfigIni, mergeSysConfig, parseSysConfigIni, stripSecretLines } from "../../src/common/SysConfigIni";
 import { SYSTEM_CONFIG_PATH } from "../../src/common/SystemConfigFile";
+import { INSTALL_DEFAULTS_FILE, applyInstallDefaults, parseInstallDefaults } from "./install-defaults";
 
 /**
  * Konfigurasi node untuk installer (SEC-35):
@@ -53,6 +54,16 @@ export function readInstallerConfig(srcDir: string, defaults: SysConfig): { conf
     const bootFile = path.join(srcDir, Config.FILE);
     if (fs.existsSync(bootFile)) {
         cfg = mergeSysConfig(parse(fs.readFileSync(bootFile, "utf8"), `src/${Config.FILE}`), cfg);
+    }
+
+    // Default broker dari recipe distro (installDefaults) — hanya menggantikan default pabrik.
+    const defaultsFile = path.join(srcDir, INSTALL_DEFAULTS_FILE);
+    if (fs.existsSync(defaultsFile)) {
+        try {
+            applyInstallDefaults(cfg, parseInstallDefaults(fs.readFileSync(defaultsFile, "utf8")));
+        } catch (e: any) {
+            notes.push(`src/${INSTALL_DEFAULTS_FILE} ignored (${e.message})`);
+        }
     }
 
     const dbPath = path.resolve(srcDir, "..", cfg.kernel.database || "system.db");
