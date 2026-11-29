@@ -4480,6 +4480,10 @@ export class Window {
               minWidth: "320px",
               width: boxWidth ?? "auto",
               maxWidth: boxMaxWidth,
+              // Isi panjang (mis. kredensial + dua QR) bisa digulir.
+              maxHeight: "90vh",
+              overflowY: "auto",
+              boxSizing: "border-box",
               textAlign: "center",
               boxShadow: "0 8px 40px rgba(0,0,0,0.6)",
               pointerEvents: "auto",
@@ -4514,20 +4518,37 @@ export class Window {
               wordBreak: "break-word",
             },
           }),
-          ...(options.images ?? []).map((image, index) => ({
-            id: `${overlayId}_img${index}`,
-            tag: "div",
-            props: {
-              // Hanya SVG buatan program (QR); caption di-escape.
-              innerHTML:
-                `<img src="${"data:image/svg+xml," + encodeURIComponent(image.svg)}" alt="" style="display:block;margin:0 auto;max-width:100%;background:#fff;border-radius:6px;"/>` +
-                (image.caption
-                  ? `<div style="font-size:12px;color:var(--text-dim,#ccc);margin-top:6px;">${escapeAlertHtml(image.caption)}</div>`
-                  : ""),
-              style: { marginBottom: "20px" },
-            },
-            children: [],
-          }) as IDOMNode),
+          ...(options.images?.length
+            ? [
+                {
+                  id: `${overlayId}_imgs`,
+                  tag: "div",
+                  props: {
+                    // Hanya SVG buatan program (QR); caption di-escape.
+                    // Beberapa gambar berjajar (turun baris bila sempit).
+                    innerHTML: options.images
+                      .map(
+                        (image) =>
+                          `<div style="flex:0 0 auto;text-align:center;">` +
+                          `<img src="${"data:image/svg+xml," + encodeURIComponent(image.svg)}" alt="" style="display:block;margin:0 auto;max-width:100%;background:#fff;border-radius:6px;"/>` +
+                          (image.caption
+                            ? `<div style="font-size:12px;color:var(--text-dim,#ccc);margin-top:6px;max-width:240px;">${escapeAlertHtml(image.caption)}</div>`
+                            : "") +
+                          `</div>`,
+                      )
+                      .join(""),
+                    style: {
+                      display: "flex",
+                      flexWrap: "wrap",
+                      justifyContent: "center",
+                      gap: "20px",
+                      marginBottom: "20px",
+                    },
+                  },
+                  children: [],
+                } as IDOMNode,
+              ]
+            : []),
           button({
             id: btnId,
             text: "OK",

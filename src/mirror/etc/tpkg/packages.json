@@ -1073,7 +1073,7 @@
         },
         {
             "name": "emerald",
-            "version": "1.0.1",
+            "version": "1.0.2",
             "description": "Emerald UI toolkit: widget deklaratif, layout, DataGrid dan Tabulator untuk aplikasi DOME.",
             "author": "TSIX",
             "needReboot": false,
@@ -1230,7 +1230,7 @@
         },
         {
             "name": "lantana",
-            "version": "1.1.1",
+            "version": "1.1.2",
             "description": "Lantana IoT stack: core, device bank, ingest, dashboard server, control panel dan konfigurasi /etc/lantana.",
             "author": "TSIX",
             "needReboot": false,
@@ -1270,6 +1270,10 @@
                 {
                     "src": "/lib/lantana/lantana-config.ts",
                     "dst": "/lib/lantana/lantana-config.ts"
+                },
+                {
+                    "src": "/lib/lantana/lantana-credentials.ts",
+                    "dst": "/lib/lantana/lantana-credentials.ts"
                 },
                 {
                     "src": "/lib/lantana/lantana-core.ts",

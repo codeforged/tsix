@@ -4,6 +4,16 @@
 
 ---
 
+## 2026-11-29
+
+### Gambar di dialog `alert()` (emerald 1.0.1 - 1.0.2)
+
+- **File:** `src/mirror/lib/emerald.ts`.
+- **Perubahan:** `TAlertOptions.images`: SVG buatan program, dirender sebagai `<img>` data URI,
+  caption di-escape, berjajar dan turun baris bila sempit. Kotak dialog dibatasi 90vh dan bisa
+  digulir. Dipakai untuk QR di Lantana CP.
+- **Oleh:** Claude
+
 ## 2026-11-19
 
 ### Opsi label sumbu dan padding `lineChart`

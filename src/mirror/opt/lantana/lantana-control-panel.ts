@@ -60,6 +60,7 @@ import {
 } from "@tsix/lantana/monitor-view";
 import { runLantanaCtl } from "@tsix/lantana/lantana-ctl-client";
 import { encodeQr, qrToSvg } from "@common/QrCode";
+import { formatCredentials, type ClientCredentials } from "@tsix/lantana/lantana-credentials";
 
 /** QR kode dashboard untuk dipindai app (kode bukan rahasia; PIN tidak ikut). */
 function dashboardCodeQr(code: string): { svg: string; caption: string } {
@@ -205,6 +206,9 @@ export const main = Program(async () => {
         text: "Klik akun, lalu Device / Scheme / Portable Dashboard untuk membuka isinya.",
         style: { fontSize: "11px", color: "var(--text-muted, #94a3b8)" },
     });
+    // Hanya tampil untuk dashboard yang sudah tersimpan (lihat updateToolbar).
+    const credButton = toolbarButton("lcp-cred", "Kredensial client");
+    credButton.style = { ...credButton.style, display: "none" };
 
     function textInput(id: string, placeholder: string, label: string): Field {
         return {
@@ -442,9 +446,15 @@ export const main = Program(async () => {
             new TVStack({
                 style: { flex: "1", minWidth: "0", minHeight: "0", gap: "10px" },
                 children: [
-                    new TVStack({
-                        style: { gap: "2px" },
-                        children: [editorTitle, editorHint],
+                    new THStack({
+                        style: { alignItems: "flex-start", gap: "10px", flexWrap: "nowrap" },
+                        children: [
+                            new TVStack({
+                                style: { gap: "2px", flex: "1", minWidth: "0" },
+                                children: [editorTitle, editorHint],
+                            }),
+                            credButton,
+                        ],
                     }),
                     new TScrollBox({
                         style: {
@@ -1510,6 +1520,10 @@ export const main = Program(async () => {
         revokeButton.enabled = keyTarget && hasKey && draft === null;
         revokeButton.caption = dashboardKey ? "Cabut PIN" : "Cabut key";
         addButton.caption = addLabel();
+        credButton.style = {
+            ...credButton.style,
+            display: dashboardKey && draft === null ? "" : "none",
+        };
     }
 
     function selectPayload(payload: NavPayload | null): void {
@@ -1917,6 +1931,38 @@ export const main = Program(async () => {
         status.text = "Key diperbarui";
     }
 
+    /**
+     * Kredensial lengkap untuk client dashboard: broker, kode jaringan (RAHASIA),
+     * kode dashboard, dan QR keduanya. PIN tidak bisa ditampilkan ulang.
+     */
+    async function showCredentials(): Promise<void> {
+        const dashboard = selection?.kind === "dashboard" ? selection.dashboard : null;
+        if (!dashboard) throw new Error("Dashboard tidak dipilih.");
+        const result = await runLantanaCtl<ClientCredentials>(
+            "dashboard",
+            "credentials",
+            dashboard.accountId,
+            String(dashboard.dashboardId),
+        );
+        const images = [];
+        if (result.network) {
+            images.push({
+                svg: qrToSvg(encodeQr(result.network.joinCode), { scale: 4 }),
+                caption: "Kode jaringan — RAHASIA, setara password jaringan",
+            });
+        }
+        images.push({
+            svg: qrToSvg(encodeQr(result.dashboardCode), { scale: 4 }),
+            caption: "Kode dashboard",
+        });
+        await TDialogs.alert(
+            form,
+            `Kredensial client · ${result.title}`,
+            formatCredentials(result) + "\nPindai QR dari form login app dashboard (ikon pindai di kolom kode).",
+            { width: "auto", images },
+        );
+    }
+
     async function revokeKey(): Promise<void> {
         const entry = selection;
         if (!entry) return;
@@ -1949,6 +1995,7 @@ export const main = Program(async () => {
     removeButton.onClick = () => void run(remove);
     keyButton.onClick = () => void run(issueKey);
     revokeButton.onClick = () => void run(revokeKey);
+    credButton.onClick = () => void run(showCredentials);
     refreshButton.onClick = () =>
         void run(async () => {
             await loadAll();

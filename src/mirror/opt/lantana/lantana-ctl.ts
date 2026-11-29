@@ -35,6 +35,9 @@ import { loadState, saveState } from "@tsix/lantana/lantana-store";
 import { loadOrCreateDashboardKey, loadOrCreateServerKey } from "@tsix/lantana/lantana-keys";
 import { encodeDashboardCode } from "@tsix/lantana/lantana-dashboard-v2";
 import { encodeQr, qrToTerminal } from "@common/QrCode";
+import { loadNetworkCode } from "@common/mqtnl2/NetworkCodeFile";
+import { deriveNetwork, encodeJoinCode } from "@common/mqtnl2/Mqtnl2Keys";
+import { formatCredentials, parseBrokerUrl, type ClientCredentials } from "@tsix/lantana/lantana-credentials";
 import {
     AccountRecord,
     LANTANA_UUID,
@@ -252,6 +255,23 @@ export const main = Program(async (args: string[]) => {
                 jsonData = { accountId: id, dashboardId: dashboard.dashboardId, dashboardCode };
                 await print(`${dashboardCode}\n`);
                 if (qrMode) await print("\n" + qrToTerminal(encodeQr(dashboardCode)) + "\n");
+                return;
+            }
+
+            case "dashboard credentials": {
+                const id = requireArg(rest[0], "accountId");
+                const dashboardId = requireArg(rest[1], "dashboardId");
+                const dashboard = state.dashboards.get(id, dashboardId);
+                if (!dashboard) throw new Error(`dashboard tidak ditemukan: ${dashboardId} (akun ${id})`);
+                const credentials = await clientCredentials(id, dashboard, flag(rest, "--host"));
+                jsonData = credentials;
+                await print(formatCredentials(credentials));
+                if (qrMode) {
+                    if (credentials.network) {
+                        await print("\nQR kode jaringan (RAHASIA):\n" + qrToTerminal(encodeQr(credentials.network.joinCode)));
+                    }
+                    await print("\nQR kode dashboard:\n" + qrToTerminal(encodeQr(credentials.dashboardCode)));
+                }
                 return;
             }
 
@@ -565,6 +585,55 @@ async function dashboardCodeFor(dashboardId: number, hostFlag?: string): Promise
     return encodeDashboardCode({ host, dashboardId, fingerprint: key.fingerprint });
 }
 
+/**
+ * Kredensial lengkap untuk client satu dashboard. Kode jaringan dibaca dari
+ * /etc/mqtnl2 (root 0600): perintah ini hanya untuk root / lantana-admin,
+ * yaitu pemilik node (keputusan pemilik 2026-11-29).
+ */
+async function clientCredentials(
+    accountId: string,
+    dashboard: PortableDashboard,
+    hostFlag?: string,
+): Promise<ClientCredentials> {
+    const data = await net.netstat().catch(() => null);
+    const iface = data?.interfaces?.find((i: any) => i.deviceName === data.defaultDevice);
+    let network: ClientCredentials["network"] = null;
+    let networkProblem: string | undefined;
+    if (iface?.deviceName) {
+        const loaded = await loadNetworkCode(
+            {
+                stat: (p) => fs.stat(p) as any,
+                read: (p) => fs.readFile(p),
+                mkdir: () => undefined,
+                chmod: () => undefined,
+                chown: () => undefined,
+                write: () => undefined,
+                unlink: () => undefined,
+            },
+            iface.deviceName,
+        );
+        if (loaded.status === "ok") {
+            network = {
+                iface: iface.deviceName,
+                networkId: deriveNetwork(loaded.secret).networkIdText,
+                joinCode: encodeJoinCode(loaded.secret),
+            };
+        } else if (loaded.status === "error") {
+            networkProblem = loaded.reason;
+        }
+    }
+    return {
+        accountId,
+        dashboardId: dashboard.dashboardId,
+        title: dashboard.title ?? `Dashboard ${dashboard.dashboardId}`,
+        dashboardCode: await dashboardCodeFor(dashboard.dashboardId, hostFlag),
+        broker: parseBrokerUrl(iface?.broker),
+        network,
+        networkProblem,
+        hasPin: !!dashboard.accessKeyVerifier,
+    };
+}
+
 function publicAccount(account: AccountRecord) {
     const { credential, ...record } = account;
     return { ...record, hasAccessKey: credential !== null };
@@ -767,6 +836,7 @@ function usage(): string {
         "  dashboard key-rotate <accountId> <dashboardId>",
         "  dashboard key-revoke <accountId> <dashboardId>",
         "  dashboard code <accountId> <dashboardId> [--host H] [--qr]  kode dashboard untuk client",
+        "  dashboard credentials <accountId> <dashboardId> [--host H] [--qr]  kredensial lengkap untuk client (memuat kode jaringan: RAHASIA)",
         "  dashboard show <accountId> [dashboardId]",
         "  dashboard update <accountId> <dashboardId> --title T",
         "  dashboard delete <accountId> <dashboardId>",
@@ -784,7 +854,7 @@ function usage(): string {
         "  scheme remove <accountId> <schemeId>",
         "",
         "Tambahkan --json untuk output JSON terstruktur (envelope versi 1).",
-        "Tambahkan --qr (dashboard key-issue/key-rotate/code) untuk menggambar kode dashboard sebagai QR.",
+        "Tambahkan --qr (dashboard key-issue/key-rotate/code/credentials) untuk menggambar kode dashboard sebagai QR.",
         "",
     ].join("\n");
 }

@@ -4,6 +4,21 @@
 
 ---
 
+## 2026-11-29
+
+### Kredensial client dashboard dan QR (lantana 1.1.1 - 1.1.2)
+
+- **File:** `src/mirror/lib/lantana/lantana-credentials.ts`, `src/mirror/opt/lantana/lantana-ctl.ts`,
+  `src/mirror/opt/lantana/lantana-control-panel.ts`.
+- **Perubahan:** `lantana-ctl dashboard credentials <akun> <dashboardId> [--qr]` merangkum yang
+  dibutuhkan client: broker MQTT (login disamarkan), kode jaringan MQTNL2 (RAHASIA; dibaca dari
+  `/etc/mqtnl2`, perintah hanya untuk root / `lantana-admin` sesuai keputusan pemilik), dan kode
+  dashboard. PIN tidak termasuk karena hanya verifier-nya yang tersimpan. Control Panel: tombol
+  **Kredensial client** di header dashboard membuka popup berisi teks tersebut plus QR kode
+  jaringan dan kode dashboard. `dashboard key-issue|key-rotate|code` menerima `--qr`; dialog PIN di
+  CP menampilkan QR kode dashboard.
+- **Oleh:** Claude · **Permintaan:** kakang
+
 ## 2026-11-23
 
 ### Nomor urut paket (seq) anti-replay
