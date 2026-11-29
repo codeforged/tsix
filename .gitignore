@@ -76,6 +76,13 @@ platformio/TSIX-All-in-One/include/secrets.h
 # --- Catatan lokal (bukan bagian repo) ---
 # docs/jayalaras-iot = catatan NOS lokal (referensi migrasi), jangan di-commit.
 docs/jayalaras-iot/
+
+# --- docs/SecurityAudit/ — berkas kerja audit (R-1) ---
+# taskplan.md + CSV berisi detail serangan siap pakai untuk temuan yang belum
+# ditambal. JANGAN di-commit / di-push. Yang boleh masuk repo hanya ringkasan
+# publik `SecurityAudit.md` (tanpa detail temuan, tanpa skenario serangan).
+docs/SecurityAudit/*
+!docs/SecurityAudit/SecurityAudit.md
 Thumbs.db
 .vscode/
 .idea/

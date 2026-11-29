@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License">
   <img src="https://img.shields.io/badge/Powered%20by-Node.js-green" alt="Node.js">
   <img src="https://img.shields.io/badge/Kernel-Dinawari-blue" alt="Kernel Dinawari">
-  <img src="https://img.shields.io/badge/Tests-645/653-brightgreen" alt="645/653 tests">
+  <img src="https://img.shields.io/badge/Tests-2692/2693-brightgreen" alt="2692/2693 tests">
 </p>
 
 **TSIX** is an **operating system simulator** built entirely in TypeScript on top of Node.js/V8 — complete with a custom kernel, syscall dispatcher, logical Unix-style permission layer (UID/GID, rwx), POSIX-like filesystem, signal handling, and device abstraction (HAL). It is **not a VM that emulates a CPU**; it simulates OS concepts — tasks/processes, permissions, filesystems, signals — directly within the Node.js runtime as an educational and experimental project, and follows **Unix fidelity** as its design north star (see [Philosophy](#philosophy)).
@@ -80,10 +80,10 @@ This project started in 2021 as a way to remotely manage home automation — lig
 | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
 | **Syscall Dispatcher** | 60+ POSIX-inspired syscalls (OPEN, READ, WRITE, EXEC, WAITPID, SIGNAL, CHMOD...)                           |
 | **Scheduler**          | Process manager: PCB states, wait queue, signals (SIGKILL, SIGTERM, SIGINT, SIGSTOP...) — each process runs in its own Worker Thread |
-| **Permission Manager** | UID/GID, rwx bits, root bypass, SetUID & Saved UID (suid) support                                          |
-| **Mount Manager**      | Multi-VFS overlay, bind mount, union mount, nested mount points                                            |
+| **Permission Manager** | UID/GID, rwx bits with Unix class semantics (owner → group → other, no fall-through), root bypass, SetUID & Saved UID (suid) support; deletion is decided by the parent directory and its sticky bit |
+| **Mount Manager**      | Multi-VFS overlay, bind mount, union mount, nested mount points; `nosuid` by default for `netfs` and `host` mounts |
 | **Process Tree**       | Parent-child links, orphan auto-reparent to init, zombie prevention                                        |
-| **IPC**                | Built-in `SEND_MSG` syscall + UUID-based identity messaging                                                |
+| **IPC**                | Built-in `SEND_MSG` syscall + UUID-based identity messaging; every message carries the kernel-attested sender (pid, uid, gid) |
 
 ### Filesystem (VFS)
 
@@ -100,9 +100,12 @@ This project started in 2021 as a way to remotely manage home automation — lig
 | Feature            | Detail                                                                   |
 | ------------------ | ------------------------------------------------------------------------ |
 | **MQTNL Protocol** | Binary + JSON encoding, CRC32 validation, magic bytes, version handshake |
-| **E2E Encryption** | RSA-2048 handshake + ChaCha20-Poly1305 session encryption                |
-| **OTA Updates**    | Over-the-air firmware update via MQTNL protocol                          |
-| **SCP**            | Secure file transfer with encryption + password authentication           |
+| **MQTNL2 Network** | Optional per-interface network layer: every frame encrypted and authenticated (ChaCha20-Poly1305, key derived from a shared join code), replayed or altered frames dropped before any application sees them, duplicate-address detection. Managed with `tsix-net` (`create`, `join`, `show [--qr]`, `rotate`, `leave`); the code is stored in `/etc/mqtnl2/<iface>.code` (root 0600) |
+| **E2E Encryption** | RSA-2048 handshake + ChaCha20-Poly1305 session encryption, with replay protection per session |
+| **Broker login**   | Username/password and TLS (`caFile`) per interface, set in `/etc/sysconfig.conf` (root 0600) |
+| **OTA Updates**    | Over-the-air firmware update via MQTNL protocol; downloads open only with a short-lived activation key |
+| **SCP**            | Secure file transfer with encryption + password authentication; the server host key is checked against `~/.ssh/known_hosts` before any password is sent |
+| **NetFS**          | Network filesystem over MQTNL: `netfsd` requires `--key` and drops privileges (`--as <user>`) before serving; mounted `nosuid` on the client |
 | **TSSH**           | Encrypted remote terminal to a TSIX node from anywhere — internet + MQTT broker only, **no public IP / VPS required**. SSH-like RSA-2048 handshake → ChaCha20-Poly1305 session (successor of AirTerm) |
 
 ### Remote Terminal — TSSH (no VPS, no public IP)
@@ -186,7 +189,7 @@ everything above the kernel, it is a regular userland package
 > infrastructure, or run it alongside Lantana.
 
 ```text
-ESP32 / ESP8266 (tsixlib) ──MQTNL (RSA/PSK + ChaCha20-Poly1305)──▶ MQTT broker ──▶ Lantana daemon
+ESP32 / ESP8266 (tsixlib) ──MQTNL2 + session (RSA/PSK + ChaCha20-Poly1305)──▶ MQTT broker ──▶ Lantana daemon
         auth → permission policy → scheme validation → DeviceBank / DataBank → Distributor
                                                               ├─▶ lantana-dashboard (GUI)
                                                               ├─▶ lantana-file-logger
@@ -202,9 +205,9 @@ ESP32 / ESP8266 (tsixlib) ──MQTNL (RSA/PSK + ChaCha20-Poly1305)──▶ MQT
 | **Scheme validation**         | Every reading is checked against its scheme (type, unit, range) before it is stored or distributed                              |
 | **DeviceBank**                | Latest state per device, heartbeat / online status, and the return endpoint for commands (e.g. relays)                         |
 | **DataBank & consumers**      | Bounded, idempotent sink queue; ready-made consumers for a GUI dashboard, file logging, and SQL injection (`sensor_readings`)   |
-| **Portable dashboards**       | Opened with a 6-digit PIN (only its hash is stored), PSK handshake, many devices per dashboard, many clients at once, switch cards for relay commands, rate-limited login |
-| **Administration**            | `lantana-ctl` CLI (accounts, devices, schemes, keys, dashboards) and a Control Panel GUI on Asteracea                           |
-| **Firmware**                  | `tsixlib` for ESP32 / ESP8266 (PlatformIO envs `lantana-esp32`, `lantana-esp8266`); handshake mode chosen per board            |
+| **Portable dashboards**       | Opened with a dashboard code (`ldash2:…`, also as a QR code) plus a 6-digit PIN. Handshake v2: the app checks the server's pinned X25519 key before sending anything derived from the PIN; the node keeps only a scrypt verifier and allows 5 attempts per 15 minutes per dashboard. Many devices per dashboard, many clients at once, switch cards for relay commands |
+| **Administration**            | `lantana-ctl` CLI (accounts, devices, schemes, keys, dashboards, client credentials, `--qr`) and a Control Panel GUI on Asteracea. Only root and members of the `lantana-admin` group can administer; the Control Panel works without `sudo`. Account state is root 0600, device PSKs in a separate root-only file |
+| **Firmware**                  | `tsixlib` for ESP32 / ESP8266 (PlatformIO envs `lantana-esp32`, `lantana-esp8266`); handshake mode chosen per board; joins an MQTNL2 network with `TSIX_NETWORK_CODE` in `secrets.h` (on-device self-test env `mqtnl2-selftest`) |
 | **Load testing**              | `lantana-stress` sets up, runs, reports on, and cleans up virtual devices (e.g. 1,000 devices in 10 groups)                    |
 
 ### GUI (Emerald + DOME)
@@ -222,7 +225,7 @@ ESP32 / ESP8266 (tsixlib) ──MQTNL (RSA/PSK + ChaCha20-Poly1305)──▶ MQT
 
 | Feature               | Detail                                                                                              |
 | --------------------- | --------------------------------------------------------------------------------------------------- |
-| **Verified bundles**  | RSA handshake + encrypted session, trust-on-first-use repo fingerprint, signed digest, SHA-256 per file |
+| **Verified bundles**  | RSA handshake + encrypted session; bundles signed with a dedicated signing key (separate from the host key) that is pinned per repository on first use (`tpkg key add <fingerprint>` to verify out of band); the signature covers SHA-256 per file and the metadata that runs code, including post-install hooks |
 | **Dependencies**      | `depends` with install / ignore / abort prompt; `tpkg list --installed`, `tpkg upgrade`             |
 | **Prebuilt `.js`**    | Bundles are compiled to `.js` by default; `tpkg install <pkg> --source` gets the TypeScript sources |
 | **Safe by default**   | Post-install scripts and host-FS writes require confirmation; `/etc` config files are never overwritten (new version saved as `.tpkg-new`) |
@@ -238,8 +241,9 @@ tpkg -v                          # client version, installed base, image variant
 ### Security
 
 - **Process Isolation** — Each application runs in a separate Worker Thread
-- **Sandbox** — Node.js host APIs are restricted in User-Land
+- **Sandbox** — Node.js host APIs are restricted in User-Land; host modules are granted only to programs at trusted, root-owned paths, never by program name
 - **Permission Model** — Unix rwx for files & devices
+- **Secure defaults** — remote daemons (`tsshd`, `scpd`, `netfsd`) are off until enabled; no shipped root password in distro images; host keys and network secrets are generated per node with a CSPRNG
 - **Root Privileges** — UID 0 bypasses all checks
 - **Saved UID** — the login manager (WM) can re-elevate to root to switch users (restore `setuid(0)` via `pcb.suid`)
 - **PID 1 Protection** — init cannot be killed directly
@@ -248,18 +252,23 @@ tpkg -v                          # client version, installed base, image variant
 
 TSIX is under active security hardening and is **not yet safe for production** or for anything where a breach would cause harm (door locks, safety equipment, private data). Known limitations of the current version:
 
-- **Shared brokers are untrusted.** Anyone on the same MQTT broker can see MQTNL traffic and send packets with a forged source address. Traffic that applications do not encrypt themselves (ping, plain JSON messages, OTA firmware transfers) is readable and can be tampered with. A network-layer encryption and authentication revision (`mqtnl2`) is planned.
-- **Dashboard PINs** should not be treated as strong protection against someone who can observe broker traffic. A stronger pairing handshake is planned.
-- **OTA firmware is not signed yet.** Only run OTA updates on a broker and network you control.
-- **NetFS** without `--key` has no authentication; always start `netfsd` with a key.
+- **Interfaces without MQTNL2 are open to the broker.** On an interface that has not joined an MQTNL2 network (and on tunnels, which still use the old format), anyone on the same MQTT broker can see MQTNL traffic and send packets with a forged source address; traffic that applications do not encrypt themselves (ping, plain JSON messages, OTA firmware transfers) is readable and can be tampered with.
+- **MQTNL2 keeps outsiders out, not members.** Every node, device, and app holding the network join code is a member, and a member can still claim another member's address. Cryptographic node identity is planned.
+- **OTA firmware is not signed yet.** On MQTNL2 only members of your network can reach a device's OTA path; still, only run OTA updates on a network you control. OTA over MQTNL2 and ESP32 support are not fully tested yet.
+- **Dashboard PINs are short.** Dashboard handshake v2 pins the server key and limits guesses per dashboard, but the dashboard app has not had its own security review yet.
+- **Package repositories are trusted on first use**, including the project's own, until an offline official signing key is in place.
+- **NetFS** refuses to start without `--key`; a root-owned export started without `--as <user>` is still served as root.
 - **The application sandbox is not a hard boundary** between local users of the same node yet. Only give TSIX accounts to people you trust.
 
 Recommended setup until these are resolved:
 
+- Put every node, ESP device (`TSIX_NETWORK_CODE`), and dashboard app on an MQTNL2 network: the installer offers to create or join one, and `tsix-net` manages it (`create`, `join`, `show`, `rotate`, `leave`).
+- Treat the network join code, and its QR code, like a password; rotate it if it leaks.
 - Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `/etc/sysconfig.conf` (inside TSIX, root-only).
 - Give every node a unique hostname (the installer refuses common names such as `tsix`).
-- Remote daemons (`tsshd`, `scpd`) are disabled by default; enable only what you use.
+- Remote daemons (`tsshd`, `scpd`) are disabled by default; enable only what you use. Start `netfsd` with `--key` and `--as <user>`.
 - Change the default `root` password (the installer requires it).
+- Update the node, the ESP firmware, and the dashboard app together: older peers are rejected by the new protocol.
 
 Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY.md).
 
@@ -289,6 +298,7 @@ The installer will ask you for:
 - A regular user account and its password (optional) — it is added to the `sudo` group
 - MQTT broker address
 - Default MQTT port
+- MQTNL2 network: create a new one, join with a code (`tsixnet2-…` from `sudo tsix-net show` on another node), or skip (MQTNL 1.x, no network encryption)
 - Kernel verbose mode (y/n)
 - New database filename (development mode only — see below)
 - Root password (required when the image ships with a locked root account)
@@ -314,6 +324,8 @@ npm run tsix:install -- --path data/tsix.db       # install to a specific databa
 npm run tsix:install -- --path data/tsix.db --force   # overwrite an existing db (auto-backup)
 npm run tsix:install -- --defaults                # non-interactive, use all defaults
 npm run tsix:install -- --no-config               # skip writing bootloader.conf and /etc/sysconfig.conf
+npm run tsix:install -- --new-network             # create a new MQTNL2 network (non-interactive)
+npm run tsix:install -- --network-code <code>     # join an existing MQTNL2 network
 ```
 
 ### Development vs Production Mode
@@ -430,7 +442,9 @@ Application
 
 ```
 bootstrap.sh -> main.ts -> Kernel.boot()
+  -> Read src/bootloader.conf (host: database, root type, logging)
   -> Mount BKFS (SQLite VFS) root filesystem
+  -> Load /etc/sysconfig.conf from the VFS (root 0600: hostname, interfaces, broker credentials)
   -> Process /etc/fstab.conf (mount /tmp as ramfs, etc.)
   -> Init TTYs (virtual consoles)
   -> Register Devices (keyboard, TTY, null, network)
@@ -482,16 +496,16 @@ tsix/
 
 | Component                                                | Status      | Tests         |
 | -------------------------------------------------------- | ----------- | ------------- |
-| Kernel (syscalls, scheduler, perms, mount, devices, TTY) | Working     | 585/585       |
+| Kernel (syscalls, scheduler, perms, mount, devices, TTY, MQTNL2 driver) | Working | 624/624 |
 | VFS (BKFS, HostVFS, RamFS)                               | Working     | 202/202       |
-| Common utilities & protocols (MQTNL, security, config)   | Working     | 259/259       |
+| Common utilities & protocols (MQTNL, MQTNL2, security, config, QR) | Working | 361/362 |
 | Userland loader (WorkerEntry, module resolver)           | Working     | 11/11         |
-| Libraries (Emerald, Pistachio, DOME, Lantana, …)         | Working     | 1271/1271     |
-| System tools (tpkg / tpkgd) & other userland             | Working     | 60/60         |
-| Build & install scripts                                  | Working     | 16/16         |
-| **TOTAL** (112 test files)                               | **Working** | **2404/2404** |
+| Libraries (Emerald, Pistachio, DOME, Lantana, NetFS, OTA, tsix-net, …) | Working | 1355/1355 |
+| System tools (tpkg, tssh, login, sudo, ls) & other userland | Working  | 99/99         |
+| Build & install scripts                                  | Working     | 40/40         |
+| **TOTAL** (142 test files)                               | **Working** | **2692/2693** |
 
-> [!NOTE] Run the suite with `npm test`. One test is intentionally skipped.
+> [!NOTE] Run the suite with `npm test`. One test (in Common utilities) is intentionally skipped. Counts as of 2026-11-29.
 
 ---
 
@@ -503,7 +517,7 @@ tsix/
 | **Cloud Desktop** | DOME display server, Asteracea WM, PixelTerm, File Cruiser         |
 | **Edge Platform** | TPKG package manager, crond scheduler, process isolation           |
 | **Secure Tunnel** | TSSH (remote terminal), SCP (file transfer) with E2E encryption |
-| **Dashboard**     | Lantana dashboards (incl. PIN-protected portable dashboards) with real-time charts via DOME |
+| **Dashboard**     | Lantana dashboards (incl. portable dashboards opened with a dashboard code + PIN, Flutter app) with real-time charts via DOME |
 | **Sandbox**       | Isolated script execution in Worker Threads                        |
 
 ---
