@@ -151,6 +151,11 @@ export async function loadState(): Promise<LantanaState> {
     if (migrateLegacyDashboards(accountRecords, dashboards)) {
         await saveAccounts(accounts);
         await writeJson(LANTANA_DASHBOARDS_PATH, dashboards.toJSON());
+    } else if (dashboards.migratedLegacyPins) {
+        // SHA-256(PIN) lama → verifier scrypt (SEC-04): tulis sekali, supaya hash
+        // lemah hilang dari disk dan scrypt tidak dihitung ulang setiap pemuatan.
+        await writeJson(LANTANA_DASHBOARDS_PATH, dashboards.toJSON());
+        dashboards.migratedLegacyPins = false;
     } else if (accounts.hasLegacyPsk) {
         // Format lama: PSK masih di accounts.json → pindahkan (SEC-15).
         await saveAccounts(accounts);

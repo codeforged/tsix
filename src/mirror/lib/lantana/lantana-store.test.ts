@@ -126,7 +126,28 @@ describe("loadState", () => {
         expect(state.dashboards.listByAccount("root")).toHaveLength(1);
         expect(savedAccount.portableDashboard).toBeUndefined();
         expect(savedDashboards[0].accountId).toBe("root");
-        expect(savedDashboards[0].portableDashboard[0].accessKeyHash).toBe("a".repeat(64));
+        expect(savedDashboards[0].portableDashboard[0].accessKeyHash).toBeUndefined();
+        expect(savedDashboards[0].portableDashboard[0].accessKeyVerifier).toMatch(/^scrypt\$/);
+    });
+
+    it("dashboard.json dengan accessKeyHash lama ditulis ulang sebagai verifier scrypt (SEC-04)", async () => {
+        disk.set(
+            LANTANA_DASHBOARDS_PATH,
+            JSON.stringify([
+                {
+                    accountId: "root",
+                    portableDashboard: [
+                        { dashboardId: 1000, title: "Rumah", accessKeyHash: "b".repeat(64), dashboardItems: [] },
+                    ],
+                    createdAt: 1,
+                },
+            ]),
+        );
+        const state = await loadState();
+        const saved = disk.get(LANTANA_DASHBOARDS_PATH)!;
+        expect(saved).not.toContain("b".repeat(64));
+        expect(saved).toContain("accessKeyVerifier");
+        expect(state.dashboards.verifyPin(1000, "b".repeat(64))?.accountId).toBe("root");
     });
 
     it("melaporkan file rusak dengan jelas", async () => {

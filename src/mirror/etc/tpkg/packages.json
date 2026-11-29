@@ -1220,7 +1220,7 @@
         },
         {
             "name": "lantana",
-            "version": "1.0.4",
+            "version": "1.1.0",
             "description": "Lantana IoT stack: core, device bank, ingest, dashboard server, control panel dan konfigurasi /etc/lantana.",
             "author": "TSIX",
             "needReboot": false,
@@ -1270,8 +1270,8 @@
                     "dst": "/lib/lantana/lantana-ctl-client.ts"
                 },
                 {
-                    "src": "/lib/lantana/lantana-dashboard-psk.ts",
-                    "dst": "/lib/lantana/lantana-dashboard-psk.ts"
+                    "src": "/lib/lantana/lantana-dashboard-v2.ts",
+                    "dst": "/lib/lantana/lantana-dashboard-v2.ts"
                 },
                 {
                     "src": "/lib/lantana/lantana-databank.ts",
@@ -1741,7 +1741,7 @@
         },
         {
             "name": "azalea-dashboard",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Dashboard Azalea: klien Lantana lewat NetSocket.",
             "author": "TSIX",
             "needReboot": false,

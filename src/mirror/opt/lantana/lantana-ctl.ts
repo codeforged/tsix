@@ -29,10 +29,11 @@
  * (c) 2026 TSIX Project — Lantana
  */
 
-import { Program, std, shell, fs } from "@tsix/Application";
+import { Program, std, shell, fs, net } from "@tsix/Application";
 import { LANTANA_ADMIN_GROUP, isLantanaAdmin } from "@tsix/lantana/lantana-admin";
 import { loadState, saveState } from "@tsix/lantana/lantana-store";
-import { loadOrCreateServerKey } from "@tsix/lantana/lantana-keys";
+import { loadOrCreateDashboardKey, loadOrCreateServerKey } from "@tsix/lantana/lantana-keys";
+import { encodeDashboardCode } from "@tsix/lantana/lantana-dashboard-v2";
 import {
     AccountRecord,
     LANTANA_UUID,
@@ -120,7 +121,7 @@ export const main = Program(async (args: string[]) => {
                             `  dashboard=${dashboards
                                 .map(
                                     (dashboard) =>
-                                        `${dashboard.dashboardId}:"${dashboard.title}":${dashboard.accessKeyHash ? "key" : "tanpa-key"}`,
+                                        `${dashboard.dashboardId}:"${dashboard.title}":${dashboard.accessKeyVerifier ? "key" : "tanpa-key"}`,
                                 )
                                 .join(",") || "-"}\n`,
                     );
@@ -217,11 +218,13 @@ export const main = Program(async (args: string[]) => {
                 const title = flag(rest, "--title");
                 if (title) state.dashboards.update(id, issued.dashboardId, { title });
                 const dashboard = state.dashboards.get(id, issued.dashboardId);
+                const dashboardCode = await dashboardCodeFor(issued.dashboardId, flag(rest, "--host"));
                 jsonData = {
                     accountId: id,
                     dashboardId: issued.dashboardId,
                     title: dashboard?.title,
                     dashboardAccessKey: issued.accessKey,
+                    dashboardCode,
                     oneTime: true,
                 };
                 await commit(state);
@@ -232,7 +235,19 @@ export const main = Program(async (args: string[]) => {
                     "  PIN dashboard 6 digit (sampaikan ke pengguna; hanya ditampilkan sekali):\n",
                 );
                 await print(`  ${issued.accessKey}\n`);
-                await print("  alamat server MQTNL: tsix:1515 (default)\n");
+                await print("  Kode dashboard (bukan rahasia; berikan bersama kode jaringan):\n");
+                await print(`  ${dashboardCode}\n`);
+                return;
+            }
+
+            case "dashboard code": {
+                const id = requireArg(rest[0], "accountId");
+                const dashboardId = requireArg(rest[1], "dashboardId");
+                const dashboard = state.dashboards.get(id, dashboardId);
+                if (!dashboard) throw new Error(`dashboard tidak ditemukan: ${dashboardId} (akun ${id})`);
+                const dashboardCode = await dashboardCodeFor(dashboard.dashboardId, flag(rest, "--host"));
+                jsonData = { accountId: id, dashboardId: dashboard.dashboardId, dashboardCode };
+                await print(`${dashboardCode}\n`);
                 return;
             }
 
@@ -262,7 +277,7 @@ export const main = Program(async (args: string[]) => {
                 for (const dashboard of selected) {
                     await print(
                         `dashboardId=${dashboard.dashboardId}  title="${dashboard.title}"  ` +
-                            `pin=${dashboard.accessKeyHash ? "ada" : "tidak"}  ` +
+                            `pin=${dashboard.accessKeyVerifier ? "ada" : "tidak"}  ` +
                             `items=${dashboard.dashboardItems.length}\n`,
                     );
                 }
@@ -528,6 +543,24 @@ async function commit(state: Awaited<ReturnType<typeof loadState>>): Promise<voi
     await shell.send(LANTANA_UUID, { type: "LANTANA_RELOAD", from: TAG }).catch(() => false);
 }
 
+/**
+ * Kode dashboard v2 (SEC-04): alamat server dashboard (default: alamat interface
+ * MQTNL default node ini, atau --host) + dashboardId + fingerprint kunci server.
+ * Kunci server dibuat di sini bila belum ada, supaya kode bisa diterbitkan
+ * sebelum lantana-dashboard-server pertama kali jalan.
+ */
+async function dashboardCodeFor(dashboardId: number, hostFlag?: string): Promise<string> {
+    const key = await loadOrCreateDashboardKey();
+    let host = hostFlag;
+    if (!host) {
+        const data = await net.netstat().catch(() => null);
+        const def = data?.interfaces?.find((i: any) => i.deviceName === data.defaultDevice);
+        host = def?.address;
+    }
+    if (!host) throw new Error("alamat server tidak diketahui; pakai --host <alamat>");
+    return encodeDashboardCode({ host, dashboardId, fingerprint: key.fingerprint });
+}
+
 function publicAccount(account: AccountRecord) {
     const { credential, ...record } = account;
     return { ...record, hasAccessKey: credential !== null };
@@ -537,7 +570,7 @@ function publicDashboard(dashboard: PortableDashboard) {
     return {
         dashboardId: dashboard.dashboardId,
         title: dashboard.title,
-        hasAccessKey: !!dashboard.accessKeyHash,
+        hasAccessKey: !!dashboard.accessKeyVerifier,
         dashboardItems: dashboard.dashboardItems,
     };
 }
@@ -729,6 +762,7 @@ function usage(): string {
         "  dashboard key-issue <accountId> [--title T]",
         "  dashboard key-rotate <accountId> <dashboardId>",
         "  dashboard key-revoke <accountId> <dashboardId>",
+        "  dashboard code <accountId> <dashboardId> [--host H]  kode dashboard untuk client",
         "  dashboard show <accountId> [dashboardId]",
         "  dashboard update <accountId> <dashboardId> --title T",
         "  dashboard delete <accountId> <dashboardId>",

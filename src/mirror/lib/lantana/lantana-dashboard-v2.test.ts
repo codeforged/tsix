@@ -16,6 +16,7 @@ import {
     verifierFromLegacyHash,
     verifyPinHash,
     isPinVerifier,
+    pinnedServerKey,
 } from "./lantana-dashboard-v2";
 
 const cN = "aa".repeat(16);
@@ -110,5 +111,17 @@ describe("Dashboard v2 (SEC-04)", () => {
         const b = clientSealAuth(p);
         expect(a.message.ephemeralKey).not.toBe(b.message.ephemeralKey);
         expect(a.sessionKey.equals(b.sessionKey)).toBe(false);
+    });
+});
+
+describe("pinnedServerKey (SEC-04)", () => {
+    it("kunci diterima hanya bila fingerprint-nya cocok", () => {
+        const real = generateDashboardServerKey();
+        const fake = generateDashboardServerKey();
+        const fp = dashboardServerFingerprint(real.publicKey);
+        expect(pinnedServerKey(real.publicKey.toString("hex"), fp)?.equals(real.publicKey)).toBe(true);
+        expect(pinnedServerKey(fake.publicKey.toString("hex"), fp)).toBeNull();
+        expect(pinnedServerKey("zz", fp)).toBeNull();
+        expect(pinnedServerKey(undefined, fp)).toBeNull();
     });
 });

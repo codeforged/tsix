@@ -10,6 +10,13 @@
 
 import * as crypto from "crypto";
 import {
+    createPinVerifier,
+    hashDashboardPin,
+    isPinVerifier,
+    verifierFromLegacyHash,
+    verifyPinHash,
+} from "@tsix/lantana/lantana-dashboard-v2";
+import {
     DashboardRecord,
     PortableDashboard,
     PortableDashboardItem,
@@ -44,7 +51,12 @@ const DASHBOARD_ITEM_TYPES = new Set<PortableDashboardItemType>([
     "switch",
 ]);
 
-function normalizePortableDashboards(value: unknown): PortableDashboard[] {
+/**
+ * `onLegacy` dipanggil bila dashboard masih menyimpan `accessKeyHash` lama
+ * (SHA-256(PIN)); ia diganti verifier scrypt di tempat (SEC-04) dan pemanggil
+ * wajib menulis berkasnya kembali.
+ */
+function normalizePortableDashboards(value: unknown, onLegacy?: () => void): PortableDashboard[] {
     if (value === undefined || value === null) return [];
     const rawDashboards = Array.isArray(value) ? value : [value];
     const dashboardIds = new Set<number>();
@@ -66,7 +78,7 @@ function normalizePortableDashboards(value: unknown): PortableDashboard[] {
         dashboardIds.add(raw.dashboardId);
         if (Object.prototype.hasOwnProperty.call(raw, "accessKey")) {
             throw new DashboardRegistryError(
-                `portableDashboard[${dashboardIndex}].accessKey mentah tidak boleh disimpan; gunakan accessKeyHash`,
+                `portableDashboard[${dashboardIndex}].accessKey mentah tidak boleh disimpan; gunakan accessKeyVerifier`,
             );
         }
         if (raw.title !== undefined && (typeof raw.title !== "string" || !raw.title.trim())) {
@@ -80,6 +92,11 @@ function normalizePortableDashboards(value: unknown): PortableDashboard[] {
         ) {
             throw new DashboardRegistryError(
                 `portableDashboard[${dashboardIndex}].accessKeyHash harus SHA-256 hex`,
+            );
+        }
+        if (raw.accessKeyVerifier !== undefined && !isPinVerifier(raw.accessKeyVerifier)) {
+            throw new DashboardRegistryError(
+                `portableDashboard[${dashboardIndex}].accessKeyVerifier tidak valid`,
             );
         }
         if (raw.dashboardItems !== undefined && !Array.isArray(raw.dashboardItems)) {
@@ -167,21 +184,28 @@ function normalizePortableDashboards(value: unknown): PortableDashboard[] {
             } satisfies PortableDashboardItem;
         });
 
+        let accessKeyVerifier: string | undefined = raw.accessKeyVerifier;
+        if (!accessKeyVerifier && raw.accessKeyHash) {
+            accessKeyVerifier = verifierFromLegacyHash(raw.accessKeyHash);
+            onLegacy?.();
+        }
+
         return {
             dashboardId: raw.dashboardId,
             title: typeof raw.title === "string" ? raw.title.trim() : `Dashboard ${raw.dashboardId}`,
-            ...(raw.accessKeyHash ? { accessKeyHash: raw.accessKeyHash.toLowerCase() } : {}),
+            ...(accessKeyVerifier ? { accessKeyVerifier } : {}),
             dashboardItems,
         };
     });
 }
 
-function hashAccessKey(accessKey: string): string {
-    return crypto.createHash("sha256").update(accessKey, "utf8").digest("hex");
-}
-
 export class DashboardRegistry {
     private records: Map<string, DashboardRecord> = new Map();
+    /**
+     * true bila fromJSON/importLegacy mengganti `accessKeyHash` lama dengan
+     * verifier scrypt; pemuat (lantana-store) menulis dashboard.json kembali.
+     */
+    migratedLegacyPins = false;
 
     hasAccount(accountId: string): boolean {
         return this.records.has(accountId);
@@ -247,59 +271,10 @@ export class DashboardRegistry {
         return undefined;
     }
 
-    /**
-     * Cari dashboard hanya dari access key (mode key-only tanpa dashboardId).
-     * Key selalu dipilih unik global saat diterbitkan/dirotasi, jadi hasilnya
-     * deterministik.
-     */
-    findByAccessKey(accessKey: string): DashboardMatch | undefined {
-        if (!accessKey) return undefined;
-        return this.findByHash(hashAccessKey(accessKey));
-    }
-
-    /** Cari dashboard dari prefix accessKeyHash (keyTag handshake PSK). */
-    findByKeyTag(tag: string): DashboardMatch | undefined {
-        const needle = tag.trim().toLowerCase();
-        if (!needle) return undefined;
-        for (const record of this.records.values()) {
-            for (const dashboard of record.portableDashboard) {
-                if (dashboard.accessKeyHash?.toLowerCase().startsWith(needle)) {
-                    return { accountId: record.accountId, dashboard };
-                }
-            }
-        }
-        return undefined;
-    }
-
-    private findByHash(
-        hash: string,
-        exclude?: { accountId: string; dashboardId: number },
-    ): DashboardMatch | undefined {
-        const needle = hash.toLowerCase();
-        for (const record of this.records.values()) {
-            for (const dashboard of record.portableDashboard) {
-                if (dashboard.accessKeyHash?.toLowerCase() !== needle) continue;
-                const sameAsExcluded =
-                    exclude !== undefined &&
-                    record.accountId === exclude.accountId &&
-                    dashboard.dashboardId === exclude.dashboardId;
-                if (!sameAsExcluded) return { accountId: record.accountId, dashboard };
-            }
-        }
-        return undefined;
-    }
-
-    /** Buat key 6 digit yang belum dipakai dashboard mana pun. */
-    private uniqueDashboardKey(exclude?: {
-        accountId: string;
-        dashboardId: number;
-    }): { accessKey: string; hash: string } {
-        for (let attempt = 0; attempt < 100; attempt++) {
-            const accessKey = generateDashboardKey();
-            const hash = hashAccessKey(accessKey);
-            if (!this.findByHash(hash, exclude)) return { accessKey, hash };
-        }
-        throw new DashboardRegistryError("gagal membuat key dashboard yang unik");
+    /** Terbitkan PIN 6 digit baru; yang disimpan hanya verifier scrypt(SHA-256(PIN)). */
+    private newPin(): { accessKey: string; verifier: string } {
+        const accessKey = generateDashboardKey();
+        return { accessKey, verifier: createPinVerifier(hashDashboardPin(accessKey)) };
     }
 
     issueAccessKey(
@@ -317,8 +292,8 @@ export class DashboardRegistry {
             title: `Dashboard ${id}`,
             dashboardItems: [],
         };
-        const { accessKey, hash } = this.uniqueDashboardKey();
-        dashboard.accessKeyHash = hash;
+        const { accessKey, verifier } = this.newPin();
+        dashboard.accessKeyVerifier = verifier;
         record.portableDashboard.push(dashboard);
         return { dashboardId: dashboard.dashboardId, accessKey };
     }
@@ -328,40 +303,25 @@ export class DashboardRegistry {
         dashboardId: number | string,
     ): { dashboardId: number; accessKey: string } {
         const dashboard = this.require(accountId, dashboardId);
-        const { accessKey, hash } = this.uniqueDashboardKey({
-            accountId: accountId,
-            dashboardId: dashboard.dashboardId,
-        });
-        dashboard.accessKeyHash = hash;
+        const { accessKey, verifier } = this.newPin();
+        dashboard.accessKeyVerifier = verifier;
         return { dashboardId: dashboard.dashboardId, accessKey };
     }
 
     revokeAccessKey(accountId: string, dashboardId: number | string): void {
-        delete this.require(accountId, dashboardId).accessKeyHash;
+        delete this.require(accountId, dashboardId).accessKeyVerifier;
     }
 
     /**
-     * HMAC proof yang terikat nonce challenge. Mengembalikan dashboard beserta
-     * pemiliknya hanya bila verifier cocok.
+     * Handshake dashboard v2 (SEC-04): cocokkan SHA-256(PIN) kiriman client
+     * dengan verifier dashboard. Dashboard dicari dari dashboardId (bukan dari
+     * PIN), jadi PIN tidak perlu unik antar dashboard.
      */
-    verifyProof(
-        dashboardId: number | string,
-        nonce: string,
-        proofHex: string,
-    ): DashboardMatch | null {
+    verifyPin(dashboardId: number | string, pinHash: string): DashboardMatch | null {
         const match = this.find(dashboardId);
-        const hash = match?.dashboard.accessKeyHash;
-        if (!match || !hash || !nonce || !/^[0-9a-f]{64}$/i.test(proofHex)) return null;
-
-        const expected = crypto
-            .createHmac("sha256", Buffer.from(hash, "hex"))
-            .update(`lantana-dashboard-v1\0${dashboardId}\0${nonce}`, "utf8")
-            .digest();
-        const actual = Buffer.from(proofHex, "hex");
-        if (expected.length !== actual.length || !crypto.timingSafeEqual(expected, actual)) {
-            return null;
-        }
-        return match;
+        const verifier = match?.dashboard.accessKeyVerifier;
+        if (!match || !verifier) return null;
+        return verifyPinHash(pinHash, verifier) ? match : null;
     }
 
     /**
@@ -369,7 +329,9 @@ export class DashboardRegistry {
      * yang sudah terdaftar diabaikan agar migrasi aman dijalankan berulang.
      */
     importLegacy(accountId: string, value: unknown): void {
-        const dashboards = normalizePortableDashboards(value);
+        const dashboards = normalizePortableDashboards(value, () => {
+            this.migratedLegacyPins = true;
+        });
         if (dashboards.length === 0) return;
 
         let record: DashboardRecord | undefined;
@@ -423,7 +385,9 @@ export class DashboardRegistry {
         for (const rec of records || []) {
             if (!rec || typeof rec.accountId !== "string" || !rec.accountId.trim()) continue;
             const accountId = rec.accountId.trim();
-            const dashboards = normalizePortableDashboards(rec.portableDashboard);
+            const dashboards = normalizePortableDashboards(rec.portableDashboard, () => {
+                reg.migratedLegacyPins = true;
+            });
             const record = reg.recordFor(accountId);
             if (
                 typeof rec.createdAt === "number" &&

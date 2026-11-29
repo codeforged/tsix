@@ -124,8 +124,12 @@ export interface PortableDashboardItem {
 export interface PortableDashboard {
     dashboardId: number;
     title: string;
-    /** SHA-256 verifier for a random dashboard key; the raw key is never persisted. */
-    accessKeyHash?: string;
+    /**
+     * Verifier PIN dashboard: `scrypt$N$r$p$salt$hash` atas SHA-256(PIN) (SEC-04).
+     * PIN mentah maupun SHA-256(PIN) tidak pernah disimpan. Berkas lama dengan
+     * `accessKeyHash` dimigrasi otomatis saat dimuat.
+     */
+    accessKeyVerifier?: string;
     dashboardItems: PortableDashboardItem[];
 }
 

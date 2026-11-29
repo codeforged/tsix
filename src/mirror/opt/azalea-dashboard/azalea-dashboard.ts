@@ -175,10 +175,12 @@ export const main = Program(async () => {
     height: 680,
     style: { padding: "14px", gap: "12px" },
   });
+  // Kode dashboard dari admin (ldash2:…): alamat server + dashboardId +
+  // fingerprint kunci server yang dipin (SEC-04).
   const hostEdit = new TEdit({
     id: "azalea-host",
-    placeholder: "Alamat node TSIX",
-    text: "jatitsix_3",
+    placeholder: "Kode dashboard (ldash2:...)",
+    text: "",
     style: { minWidth: "190px" },
   });
   const portEdit = new TEdit({
@@ -190,7 +192,7 @@ export const main = Program(async () => {
   const pinEdit = new TEdit({
     id: "azalea-pin",
     placeholder: "PIN dashboard (6 digit)",
-    text: "335773",
+    text: "",
     style: { width: "170px" },
   });
   const connectButton = new TButton({
@@ -767,10 +769,10 @@ export const main = Program(async () => {
 
   const connect = async () => {
     await closeConnection();
-    const host = hostEdit.text.trim();
+    const dashboardCode = hostEdit.text.trim();
     const port = Number.parseInt(portEdit.text.trim(), 10);
     const pin = pinEdit.text.trim();
-    await communication.connect(host, port, pin);
+    await communication.connect(dashboardCode, pin, port);
   };
 
   connectButton.onClick = () => {

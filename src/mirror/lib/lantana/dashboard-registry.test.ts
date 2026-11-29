@@ -6,16 +6,13 @@ import { describe, it, expect } from "vitest";
 import * as crypto from "crypto";
 import { DashboardRegistry } from "./dashboard-registry";
 
-function dashboardProof(accessKey: string, dashboardId: number, nonce: string): string {
-    const verifier = crypto.createHash("sha256").update(accessKey).digest();
-    return crypto
-        .createHmac("sha256", verifier)
-        .update(`lantana-dashboard-v1\0${dashboardId}\0${nonce}`)
-        .digest("hex");
+/** SHA-256(PIN) hex — yang dikirim client di dalam AUTH v2 (SEC-04). */
+function pinHash(pin: string): string {
+    return crypto.createHash("sha256").update(pin, "utf8").digest("hex");
 }
 
 describe("key dashboard", () => {
-    it("menerbitkan key dan hanya menyimpan verifier", () => {
+    it("menerbitkan PIN dan hanya menyimpan verifier scrypt (bukan SHA-256(PIN))", () => {
         const dashboards = new DashboardRegistry();
 
         const issued = dashboards.issueAccessKey("root");
@@ -26,11 +23,12 @@ describe("key dashboard", () => {
             `Dashboard ${issued.dashboardId}`,
         );
         expect(issued.accessKey).toMatch(/^\d{6}$/);
-        const proof = dashboardProof(issued.accessKey, issued.dashboardId, "nonce-1");
-        expect(dashboards.verifyProof(issued.dashboardId, "nonce-1", proof)?.accountId).toBe("root");
-        expect(dashboards.verifyProof(issued.dashboardId, "nonce-2", proof)).toBeNull();
+        expect(dashboards.verifyPin(issued.dashboardId, pinHash(issued.accessKey))?.accountId).toBe("root");
+        expect(dashboards.verifyPin(issued.dashboardId, pinHash("000000"))).toBeNull();
         expect(saved).not.toContain(issued.accessKey);
-        expect(saved).toContain("accessKeyHash");
+        expect(saved).not.toContain(pinHash(issued.accessKey));
+        expect(saved).toContain("accessKeyVerifier");
+        expect(saved).not.toContain("accessKeyHash");
         expect(dashboards.toJSON()[0].accountId).toBe("root");
     });
 
@@ -43,38 +41,30 @@ describe("key dashboard", () => {
         expect(dashboards.get("root", 4242)?.title).toBe("Dashboard 4242");
     });
 
-    it("mencari dashboard dari access key (mode key-only)", () => {
+    it("PIN diverifikasi per dashboardId; dashboardId lain / tidak ada → null", () => {
         const dashboards = new DashboardRegistry();
-        const issued = dashboards.issueAccessKey("root", 4242);
+        const a = dashboards.issueAccessKey("root", 4242);
+        dashboards.issueAccessKey("root", 4343);
 
-        expect(dashboards.findByAccessKey(issued.accessKey)?.dashboard.dashboardId).toBe(4242);
-        expect(dashboards.findByAccessKey("000000")).toBeUndefined();
+        expect(dashboards.verifyPin(4242, pinHash(a.accessKey))?.dashboard.dashboardId).toBe(4242);
+        expect(dashboards.verifyPin("4242", pinHash(a.accessKey))?.accountId).toBe("root");
+        expect(dashboards.verifyPin(9999, pinHash(a.accessKey))).toBeNull();
+        expect(dashboards.verifyPin(4242, "zz")).toBeNull();
     });
 
-    it("mencari dashboard dari keyTag PSK", () => {
-        const dashboards = new DashboardRegistry();
-        const issued = dashboards.issueAccessKey("root", 4242);
-        const tag = crypto
-            .createHash("sha256")
-            .update(issued.accessKey, "utf8")
-            .digest("hex")
-            .slice(0, 16);
-
-        expect(dashboards.findByKeyTag(tag)?.dashboard.dashboardId).toBe(4242);
-        expect(dashboards.findByKeyTag("0".repeat(16))).toBeUndefined();
-    });
-
-    it("rotasi key mengganti key lama dan tetap bisa dicari", () => {
+    it("rotasi PIN: PIN lama tidak berlaku, PIN baru berlaku; revoke mencabut", () => {
         const dashboards = new DashboardRegistry();
         const first = dashboards.issueAccessKey("root");
 
         const rotated = dashboards.rotateAccessKey("root", first.dashboardId);
 
-        expect(rotated.accessKey).not.toBe(first.accessKey);
-        expect(dashboards.findByAccessKey(first.accessKey)).toBeUndefined();
-        expect(dashboards.findByAccessKey(rotated.accessKey)?.dashboard.dashboardId).toBe(
-            first.dashboardId,
-        );
+        expect(rotated.dashboardId).toBe(first.dashboardId);
+        if (rotated.accessKey !== first.accessKey) {
+            expect(dashboards.verifyPin(first.dashboardId, pinHash(first.accessKey))).toBeNull();
+        }
+        expect(dashboards.verifyPin(first.dashboardId, pinHash(rotated.accessKey))?.accountId).toBe("root");
+        dashboards.revokeAccessKey("root", first.dashboardId);
+        expect(dashboards.verifyPin(first.dashboardId, pinHash(rotated.accessKey))).toBeNull();
     });
 
     it("menolak dashboardId duplikat atau tidak valid", () => {
@@ -108,36 +98,14 @@ describe("key dashboard", () => {
 
         const rotated = dashboards.rotateAccessKey("root", issued.dashboardId);
         expect(rotated.dashboardId).toBe(issued.dashboardId);
-        expect(
-            dashboards.verifyProof(
-                issued.dashboardId,
-                "nonce-1",
-                dashboardProof(issued.accessKey, issued.dashboardId, "nonce-1"),
-            ),
-        ).toBeNull();
-        expect(
-            dashboards.verifyProof(
-                rotated.dashboardId,
-                "nonce-2",
-                dashboardProof(rotated.accessKey, rotated.dashboardId, "nonce-2"),
-            )?.accountId,
-        ).toBe("root");
+        if (rotated.accessKey !== issued.accessKey) {
+            expect(dashboards.verifyPin(issued.dashboardId, pinHash(issued.accessKey))).toBeNull();
+        }
+        expect(dashboards.verifyPin(rotated.dashboardId, pinHash(rotated.accessKey))?.accountId).toBe("root");
 
         dashboards.revokeAccessKey("root", second.dashboardId);
-        expect(
-            dashboards.verifyProof(
-                second.dashboardId,
-                "nonce-3",
-                dashboardProof(second.accessKey, second.dashboardId, "nonce-3"),
-            ),
-        ).toBeNull();
-        expect(
-            dashboards.verifyProof(
-                rotated.dashboardId,
-                "nonce-4",
-                dashboardProof(rotated.accessKey, rotated.dashboardId, "nonce-4"),
-            )?.accountId,
-        ).toBe("root");
+        expect(dashboards.verifyPin(second.dashboardId, pinHash(second.accessKey))).toBeNull();
+        expect(dashboards.verifyPin(rotated.dashboardId, pinHash(rotated.accessKey))?.accountId).toBe("root");
         expect(firstDashboard.dashboardItems).toHaveLength(1);
         expect(dashboards.listByAccount("root")).toHaveLength(2);
         expect(firstDashboard.title).toBe("Sensor Rumah");
@@ -271,13 +239,8 @@ describe("serialisasi", () => {
         );
         expect(restored.get("root", issued.dashboardId)?.dashboardItems).toHaveLength(1);
         expect(restored.toJSON()[0].createdAt).toBe(1700000000000);
-        expect(
-            restored.verifyProof(
-                issued.dashboardId,
-                "nonce-1",
-                dashboardProof(issued.accessKey, issued.dashboardId, "nonce-1"),
-            )?.accountId,
-        ).toBe("root");
+        expect(restored.verifyPin(issued.dashboardId, pinHash(issued.accessKey))?.accountId).toBe("root");
+        expect(restored.migratedLegacyPins).toBe(false);
     });
 
     it("memigrasikan format object lama menjadi array dan menolak accessKey mentah", () => {
@@ -296,7 +259,12 @@ describe("serialisasi", () => {
         const restored = DashboardRegistry.fromJSON(legacyRecords);
 
         expect(restored.listByAccount("root")).toHaveLength(1);
-        expect(restored.get("root", 1000)?.accessKeyHash).toBe("a".repeat(64));
+        // accessKeyHash lama (SHA-256(PIN)) → verifier scrypt; PIN lama tetap berlaku (SEC-04).
+        expect((restored.get("root", 1000) as any)?.accessKeyHash).toBeUndefined();
+        expect(restored.get("root", 1000)?.accessKeyVerifier).toMatch(/^scrypt\$/);
+        expect(restored.verifyPin(1000, "a".repeat(64))?.accountId).toBe("root");
+        expect(restored.migratedLegacyPins).toBe(true);
+        expect(JSON.stringify(restored.toJSON())).not.toContain("a".repeat(64));
         expect(Array.isArray(restored.toJSON()[0].portableDashboard)).toBe(true);
         expect(() =>
             DashboardRegistry.fromJSON([

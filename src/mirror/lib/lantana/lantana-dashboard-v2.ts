@@ -197,8 +197,8 @@ export function clientSealAuth(p: {
     const ss = x25519(privateKeyObject(eph.privateKey, eph.publicKey), p.serverPublicKey);
     const k = keys(ss, p.dashboardId, p.clientNonce, p.serverNonce, ephHex);
     const c = crypto.createCipheriv("chacha20-poly1305", k.authKey, ZERO_NONCE, { authTagLength: 16 });
-    c.setAAD(k.aad);
     const body = Buffer.from(JSON.stringify({ pinHash: p.pinHash.toLowerCase() }), "utf8");
+    c.setAAD(k.aad, { plaintextLength: body.length });
     const sealed = Buffer.concat([c.update(body), c.final(), c.getAuthTag()]);
     return { message: { ephemeralKey: ephHex, sealed: sealed.toString("hex") }, sessionKey: k.sessionKey };
 }
@@ -220,7 +220,7 @@ export function serverOpenAuth(p: {
         const ss = x25519(privateKeyObject(p.serverPrivateKey, pub), Buffer.from(eph, "hex"));
         const k = keys(ss, p.dashboardId, p.clientNonce, p.serverNonce, eph);
         const d = crypto.createDecipheriv("chacha20-poly1305", k.authKey, ZERO_NONCE, { authTagLength: 16 });
-        d.setAAD(k.aad);
+        d.setAAD(k.aad, { plaintextLength: sealed.length - 16 });
         d.setAuthTag(sealed.subarray(sealed.length - 16));
         const body = Buffer.concat([d.update(sealed.subarray(0, sealed.length - 16)), d.final()]);
         const parsed = JSON.parse(body.toString("utf8"));
@@ -230,4 +230,16 @@ export function serverOpenAuth(p: {
     } catch {
         return null;
     }
+}
+
+/**
+ * Client: kunci publik dari CHALLENGE hanya dipakai bila SHA-256-nya sama dengan
+ * fingerprint di kode dashboard (dipin). Mengembalikan kunci atau null.
+ */
+export function pinnedServerKey(serverPublicKeyHex: unknown, fingerprint: string): Buffer | null {
+    if (typeof serverPublicKeyHex !== "string" || !/^[0-9a-f]{64}$/.test(serverPublicKeyHex)) return null;
+    if (!/^[0-9a-f]{64}$/.test(fingerprint)) return null;
+    const key = Buffer.from(serverPublicKeyHex, "hex");
+    const actual = Buffer.from(dashboardServerFingerprint(key), "hex");
+    return crypto.timingSafeEqual(actual, Buffer.from(fingerprint, "hex")) ? key : null;
 }

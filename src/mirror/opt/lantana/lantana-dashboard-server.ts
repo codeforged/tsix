@@ -25,15 +25,8 @@ import {
     MSG_DASH_SWITCH_STATUS,
 } from "@tsix/lantana/lantana-core";
 import { dashboardSwitchStatusUpdates } from "@tsix/lantana/dashboard-switch-status";
-import {
-    dashboardClientProof,
-    dashboardPsk,
-    dashboardServerProof,
-    deriveDashboardSessionKey,
-    isDashboardKeyTag,
-    isDashboardNonce,
-} from "@tsix/lantana/lantana-dashboard-psk";
-import { safeEqualHex } from "@tsix/lantana/lantana-psk";
+import { isDash2Nonce, serverOpenAuth } from "@tsix/lantana/lantana-dashboard-v2";
+import { DashboardKeyPair, loadOrCreateDashboardKey } from "@tsix/lantana/lantana-keys";
 
 const TAG = "lantana-dashboard-server";
 const DEFAULT_PORT = 1515;
@@ -42,9 +35,15 @@ const SESSION_IDLE_MS = 48 * 60 * 60 * 1000;
 const HANDSHAKE_IDLE_MS = 30_000;
 const SNAPSHOT_TIMEOUT_MS = 15_000;
 const SWITCH_COMMAND_TIMEOUT_MS = 3_000;
-/** Key dashboard hanya 6 digit: batasi percobaan auth gagal per sumber. */
+/**
+ * PIN hanya 6 digit: batasi percobaan gagal PER DASHBOARD (SEC-04), 5 kali per
+ * 15 menit, lalu diblokir 15 menit. Tidak bergantung pada alamat pengirim.
+ */
 const AUTH_FAILURE_LIMIT = 5;
-const AUTH_FAILURE_WINDOW_MS = 60_000;
+const AUTH_FAILURE_WINDOW_MS = 15 * 60_000;
+
+/** Kunci X25519 server dashboard (dimuat saat start). */
+let dashboardKey: DashboardKeyPair;
 
 interface DashboardSession {
     id: string;
@@ -53,17 +52,12 @@ interface DashboardSession {
     dashboardId: string;
     agent: SecurityAgent | null;
     accountId?: string;
-    accessKeyHash?: string;
-    /** State handshake PSK sebelum AUTH berhasil. */
-    psk?: {
-        accountId: string;
+    accessKeyVerifier?: string;
+    /** State handshake v2 antara HELLO dan AUTH. */
+    pending?: {
         dashboardId: number;
-        accessKeyHash: string;
-        psk: Buffer;
         clientNonce: string;
         serverNonce: string;
-        title: string;
-        itemCount: number;
     };
     pendingRequestId?: string;
     lastSeen: number;
@@ -83,7 +77,7 @@ interface PendingSwitchCommand {
     resolve: (result: { ok: boolean; error?: string }) => void;
 }
 
-/** Riwayat auth gagal per alamat sumber (dipakai untuk throttle). */
+/** Riwayat auth gagal per dashboard (dipakai untuk throttle). */
 interface AuthFailureState {
     attempts: number[];
     blockedUntil: number;
@@ -146,6 +140,13 @@ export const main = Program(async (args: string[]) => {
     };
 
     try {
+        dashboardKey = await loadOrCreateDashboardKey();
+    } catch (error: any) {
+        await std.log(`[${TAG}] kunci server dashboard tidak bisa dimuat/dibuat: ${error?.message || error}`, TAG);
+        return;
+    }
+
+    try {
         await socket.open();
     } catch (error: any) {
         await std.log(
@@ -156,7 +157,7 @@ export const main = Program(async (args: string[]) => {
     }
 
     await std.log(
-        `mendengarkan MQTNL port ${socket.port ?? port} (handshake PSK)`,
+        `mendengarkan MQTNL port ${socket.port ?? port} (handshake v2, fingerprint ${dashboardKey.fingerprint})`,
         TAG,
     );
 
@@ -348,12 +349,12 @@ async function handlePacket(
     const state = await loadState();
     const dashboard = state.dashboards.get(session.accountId, session.dashboardId);
     if (
-        !dashboard?.accessKeyHash ||
-        dashboard.accessKeyHash !== session.accessKeyHash ||
+        !dashboard?.accessKeyVerifier ||
+        dashboard.accessKeyVerifier !== session.accessKeyVerifier ||
         String(dashboard.dashboardId) !== session.dashboardId
     ) {
         session.accountId = undefined;
-        session.accessKeyHash = undefined;
+        session.accessKeyVerifier = undefined;
         await sendEncrypted(socket, session, {
             type: "LANTANA_DASH_AUTH_REVOKED",
             message: "Dashboard key sudah dicabut atau dirotasi",
@@ -408,22 +409,21 @@ async function handleControl(
     selfPid: number,
     subscribedAccounts: Set<string>,
 ): Promise<void> {
-    if (message.type === "LANTANA_DASH_HELLO") {
-        if (message.mode !== undefined && message.mode !== "psk") {
-            await sendPlain(socket, src, srcPort, {
-                type: "LANTANA_DASH_NACK",
-                message: "Mode handshake tidak didukung",
-            });
-            return;
-        }
-        // Client hanya tahu PIN 6 digit; keyTag = prefix SHA-256(PIN).
-        const keyTag =
-            typeof message.keyTag === "string" ? message.keyTag.trim().toLowerCase() : "";
+    // Handshake v1 (PSK dari PIN) sudah dihapus (SEC-04): transkripnya
+    // memungkinkan PIN ditebak offline. Beri tahu client lama dengan jelas.
+    if (message.type === "LANTANA_DASH_HELLO" || message.type === "LANTANA_DASH_AUTH") {
+        await sendPlain(socket, src, srcPort, {
+            type: "LANTANA_DASH_NACK",
+            message: "Versi aplikasi dashboard terlalu lama: perbarui aplikasi dan minta kode dashboard baru ke admin",
+        });
+        return;
+    }
+
+    if (message.type === "LANTANA_DASH2_HELLO") {
+        const dashboardId = Number(message.dashboardId);
         const clientNonce =
-            typeof message.clientNonce === "string"
-                ? message.clientNonce.trim().toLowerCase()
-                : "";
-        if (!isDashboardKeyTag(keyTag) || !isDashboardNonce(clientNonce)) {
+            typeof message.clientNonce === "string" ? message.clientNonce.trim().toLowerCase() : "";
+        if (!Number.isSafeInteger(dashboardId) || dashboardId <= 0 || !isDash2Nonce(clientNonce)) {
             await sendPlain(socket, src, srcPort, {
                 type: "LANTANA_DASH_NACK",
                 message: "Handshake dashboard tidak valid",
@@ -437,44 +437,24 @@ async function handleControl(
             });
             return;
         }
-
-        const state = await loadState();
-        const match = state.dashboards.findByKeyTag(keyTag);
-        if (!match?.dashboard.accessKeyHash) {
-            await sendPlain(socket, src, srcPort, {
-                type: "LANTANA_DASH_NACK",
-                message: "Handshake dashboard gagal",
-            });
-            return;
-        }
-
+        // Challenge selalu dikirim, ada atau tidak dashboard-nya: keberadaan
+        // dashboard baru diputuskan di AUTH (dengan batas percobaan).
         const serverNonce = crypto.randomBytes(16).toString("hex");
-        const psk = dashboardPsk(match.dashboard.accessKeyHash);
-        const session: DashboardSession = {
+        sessions.set(sessionId, {
             id: sessionId,
             src,
             srcPort,
             dashboardId: "",
             agent: null,
-            psk: {
-                accountId: match.accountId,
-                dashboardId: match.dashboard.dashboardId,
-                accessKeyHash: match.dashboard.accessKeyHash,
-                psk,
-                clientNonce,
-                serverNonce,
-                title: match.dashboard.title,
-                itemCount: match.dashboard.dashboardItems.length,
-            },
+            pending: { dashboardId, clientNonce, serverNonce },
             lastSeen: Date.now(),
             lastSnapshotAt: 0,
-        };
-        sessions.set(sessionId, session);
+        });
+        // Client memeriksa SHA-256(serverPublicKey) == fingerprint dari kode dashboard.
         await sendPlain(socket, src, srcPort, {
-            type: "LANTANA_DASH_CHALLENGE",
-            mode: "psk",
+            type: "LANTANA_DASH2_CHALLENGE",
             serverNonce,
-            serverProof: dashboardServerProof(psk, clientNonce, serverNonce),
+            serverPublicKey: dashboardKey.publicKey.toString("hex"),
         });
         return;
     }
@@ -489,7 +469,7 @@ async function handleControl(
     }
     session.lastSeen = Date.now();
 
-    if (message.type !== "LANTANA_DASH_AUTH") {
+    if (message.type !== "LANTANA_DASH2_AUTH" || !session.pending) {
         await sendPlain(socket, src, srcPort, {
             type: "LANTANA_DASH_NACK",
             message: "Pesan handshake tidak dikenal",
@@ -497,22 +477,30 @@ async function handleControl(
         return;
     }
 
-    if (isAuthBlocked(authFailures, src)) {
+    const pending = session.pending;
+    // Batas percobaan PER DASHBOARD (bukan per alamat: alamat bisa diganti).
+    const limitKey = `dashboard:${pending.dashboardId}`;
+    if (isAuthBlocked(authFailures, limitKey)) {
+        sessions.delete(sessionId);
         await sendPlain(socket, src, srcPort, {
             type: "LANTANA_DASH_AUTH_FAILED",
-            message: "Terlalu banyak percobaan; coba lagi nanti",
+            message: "Terlalu banyak percobaan untuk dashboard ini; coba lagi nanti",
         });
         return;
     }
 
-    const pending = session.psk;
-    const expected = pending
-        ? dashboardClientProof(pending.psk, pending.clientNonce, pending.serverNonce)
-        : "";
-    const proof =
-        typeof message.proof === "string" ? message.proof.trim().toLowerCase() : "";
-    if (!pending || !expected || !safeEqualHex(proof, expected)) {
-        recordAuthFailure(authFailures, src);
+    const opened = serverOpenAuth({
+        serverPrivateKey: dashboardKey.privateKey,
+        serverPublicKey: dashboardKey.publicKey,
+        dashboardId: pending.dashboardId,
+        clientNonce: pending.clientNonce,
+        serverNonce: pending.serverNonce,
+        message: { ephemeralKey: message.ephemeralKey, sealed: message.sealed },
+    });
+    const state = opened ? await loadState() : null;
+    const match = opened && state ? state.dashboards.verifyPin(pending.dashboardId, opened.pinHash) : null;
+    if (!opened || !match) {
+        recordAuthFailure(authFailures, limitKey);
         sessions.delete(sessionId);
         await sendPlain(socket, src, srcPort, {
             type: "LANTANA_DASH_AUTH_FAILED",
@@ -521,26 +509,22 @@ async function handleControl(
         return;
     }
 
-    clearAuthFailures(authFailures, src);
-    const sessionKey = deriveDashboardSessionKey(
-        pending.psk,
-        pending.clientNonce,
-        pending.serverNonce,
-    );
+    clearAuthFailures(authFailures, limitKey);
     session.agent = new SecurityAgent();
-    session.agent.setSessionKey(sessionKey);
-    session.accountId = pending.accountId;
-    session.accessKeyHash = pending.accessKeyHash;
-    session.dashboardId = String(pending.dashboardId);
-    session.psk = undefined;
+    session.agent.setSessionKey(opened.sessionKey);
+    session.accountId = match.accountId;
+    session.accessKeyVerifier = match.dashboard.accessKeyVerifier;
+    session.dashboardId = String(match.dashboard.dashboardId);
+    session.pending = undefined;
     await subscribeDashboardAccount(session.accountId, selfPid, subscribedAccounts);
+    // Hanya server pemegang kunci privat yang dipin bisa membuat pesan ini.
     await sendEncrypted(socket, session, {
         type: "LANTANA_DASH_AUTH_OK",
         dashboardId: session.dashboardId,
-        title: pending.title,
-        itemCount: pending.itemCount,
+        title: match.dashboard.title,
+        itemCount: match.dashboard.dashboardItems.length,
     });
-    await std.log(`[${TAG}] dashboard ${session.dashboardId} authenticated (psk)`, TAG);
+    await std.log(`[${TAG}] dashboard ${session.dashboardId} authenticated (v2)`, TAG);
 }
 
 async function handleSwitchCommand(
@@ -587,12 +571,12 @@ async function handleSwitchCommand(
     const state = await loadState();
     const dashboard = state.dashboards.get(session.accountId, session.dashboardId);
     if (
-        !dashboard?.accessKeyHash ||
-        dashboard.accessKeyHash !== session.accessKeyHash ||
+        !dashboard?.accessKeyVerifier ||
+        dashboard.accessKeyVerifier !== session.accessKeyVerifier ||
         String(dashboard.dashboardId) !== session.dashboardId
     ) {
         session.accountId = undefined;
-        session.accessKeyHash = undefined;
+        session.accessKeyVerifier = undefined;
         await sendEncrypted(socket, session, {
             type: "LANTANA_DASH_AUTH_REVOKED",
             message: "Dashboard key sudah dicabut atau dirotasi",
@@ -732,12 +716,12 @@ async function handleDashboardReading(
     for (const session of relevantSessions) {
         const dashboard = state.dashboards.get(session.accountId!, session.dashboardId);
         if (
-            !dashboard?.accessKeyHash ||
-            dashboard.accessKeyHash !== session.accessKeyHash ||
+            !dashboard?.accessKeyVerifier ||
+            dashboard.accessKeyVerifier !== session.accessKeyVerifier ||
             String(dashboard.dashboardId) !== session.dashboardId
         ) {
             session.accountId = undefined;
-            session.accessKeyHash = undefined;
+            session.accessKeyVerifier = undefined;
             await sendEncrypted(socket, session, {
                 type: "LANTANA_DASH_AUTH_REVOKED",
                 message: "Dashboard key sudah dicabut atau dirotasi",
@@ -798,12 +782,12 @@ async function handleSnapshotReply(
     const state = await loadState();
     const dashboard = state.dashboards.get(session.accountId, session.dashboardId);
     if (
-        !dashboard?.accessKeyHash ||
-        dashboard.accessKeyHash !== session.accessKeyHash ||
+        !dashboard?.accessKeyVerifier ||
+        dashboard.accessKeyVerifier !== session.accessKeyVerifier ||
         String(dashboard.dashboardId) !== session.dashboardId
     ) {
         session.accountId = undefined;
-        session.accessKeyHash = undefined;
+        session.accessKeyVerifier = undefined;
         await sendEncrypted(socket, session, {
             type: "LANTANA_DASH_AUTH_REVOKED",
             message: "Dashboard key sudah dicabut atau dirotasi",

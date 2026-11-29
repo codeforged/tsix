@@ -1671,6 +1671,7 @@ export const main = Program(async () => {
             const result = await runLantanaCtl<{
                 dashboardId: number;
                 dashboardAccessKey: string;
+                dashboardCode: string;
             }>(
                 "dashboard",
                 "key-issue",
@@ -1683,7 +1684,7 @@ export const main = Program(async () => {
             await TDialogs.alert(
                 form,
                 "Dashboard dibuat",
-                `Dashboard ID: ${result.dashboardId}\nSampaikan PIN 6 digit ini ke pengguna dashboard (hanya tampil sekali):\n${result.dashboardAccessKey}`,
+                `Dashboard ID: ${result.dashboardId}\nSampaikan PIN 6 digit ini ke pengguna dashboard (hanya tampil sekali):\n${result.dashboardAccessKey}\n\nKode dashboard (bukan rahasia; berikan bersama kode jaringan):\n${result.dashboardCode}`,
                 { width: "auto" },
             );
             return `dash:${draft.accountId}:${result.dashboardId}`;
@@ -1889,7 +1890,7 @@ export const main = Program(async () => {
                 { width: "auto" },
             );
         } else if (entry?.kind === "dashboard") {
-            const result = await runLantanaCtl<{ dashboardAccessKey: string }>(
+            const result = await runLantanaCtl<{ dashboardAccessKey: string; dashboardCode: string }>(
                 "dashboard",
                 "key-rotate",
                 entry.dashboard!.accountId,
@@ -1900,7 +1901,7 @@ export const main = Program(async () => {
                 entry.dashboard?.hasAccessKey
                     ? "PIN dashboard dirotasi"
                     : "PIN dashboard diterbitkan",
-                `Dashboard ID: ${entry.dashboard?.dashboardId ?? "-"}\nSampaikan PIN 6 digit ini ke pengguna dashboard; setelah dialog ditutup PIN tidak dapat dibaca lagi:\n${result.dashboardAccessKey}`,
+                `Dashboard ID: ${entry.dashboard?.dashboardId ?? "-"}\nSampaikan PIN 6 digit ini ke pengguna dashboard; setelah dialog ditutup PIN tidak dapat dibaca lagi:\n${result.dashboardAccessKey}\n\nKode dashboard (bukan rahasia; berikan bersama kode jaringan):\n${result.dashboardCode}`,
                 { width: "auto" },
             );
         }

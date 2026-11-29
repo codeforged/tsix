@@ -2,14 +2,16 @@ import * as crypto from "crypto";
 import { NetSocket, type NetPacket } from "@tsix/Application";
 import { SecurityAgent } from "@common/SecurityAgent";
 import {
-  dashboardClientProof,
-  dashboardKeyTag,
-  dashboardPsk,
-  dashboardServerProof,
-  deriveDashboardSessionKey,
-  isDashboardNonce,
-} from "@tsix/lantana/lantana-dashboard-psk";
-import { safeEqualHex } from "@tsix/lantana/lantana-psk";
+  clientSealAuth,
+  decodeDashboardCode,
+  hashDashboardPin,
+  isDash2Nonce,
+  pinnedServerKey,
+  type DashboardCode,
+} from "@tsix/lantana/lantana-dashboard-v2";
+
+/** Port MQTNL lantana-dashboard-server. */
+export const DASHBOARD_PORT = 1515;
 
 export type DashboardConnectionPhase =
   | "disconnected"
@@ -29,13 +31,19 @@ function packetText(packet: NetPacket): string {
     : String(packet.data ?? "");
 }
 
+/**
+ * Client dashboard Azalea — handshake dashboard v2 (SEC-04):
+ * HELLO → CHALLENGE (kunci server diverifikasi terhadap fingerprint di kode
+ * dashboard) → AUTH (SHA-256(PIN) terenkripsi ke kunci server) → AUTH_OK.
+ */
 export class DashboardCommunication {
   private socket: NetSocket | null = null;
   private cipher: SecurityAgent | null = null;
-  private host = "";
+  private code: DashboardCode | null = null;
   private port = 0;
   private pinHash = "";
   private clientNonce = "";
+  private pendingSessionKey: Buffer | null = null;
   private handshakeTimeout: ReturnType<typeof setTimeout> | null = null;
   private keepAliveTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -47,10 +55,13 @@ export class DashboardCommunication {
     return this.phase === "authenticated";
   }
 
-  async connect(host: string, port: number, pin: string): Promise<void> {
+  async connect(dashboardCode: string, pin: string, port: number = DASHBOARD_PORT): Promise<void> {
     await this.close("Azalea reconnecting");
 
-    if (!host) throw new Error("Alamat node TSIX wajib diisi.");
+    const code = decodeDashboardCode(dashboardCode);
+    if (!code) {
+      throw new Error("Kode dashboard tidak valid (salah ketik?). Minta kode dashboard ke admin.");
+    }
     if (!Number.isInteger(port) || port < 1 || port > 65535) {
       throw new Error("Port dashboard tidak valid.");
     }
@@ -58,9 +69,9 @@ export class DashboardCommunication {
       throw new Error("PIN dashboard harus terdiri dari 6 digit.");
     }
 
-    this.host = host;
+    this.code = code;
     this.port = port;
-    this.pinHash = crypto.createHash("sha256").update(pin, "utf8").digest("hex");
+    this.pinHash = hashDashboardPin(pin);
     this.clientNonce = crypto.randomBytes(16).toString("hex");
     this.phase = "connecting";
 
@@ -87,7 +98,7 @@ export class DashboardCommunication {
       }
     };
 
-    this.callbacks.onStatus(`Membuka NetSocket ke ${host}:${port}ÃÂ¢ÃÂÃÂ¦`);
+    this.callbacks.onStatus(`Membuka NetSocket ke ${code.host}:${port}...`);
     try {
       await client.open();
       this.handshakeTimeout = setTimeout(() => {
@@ -96,12 +107,11 @@ export class DashboardCommunication {
         });
       }, 10_000);
       await this.sendPlain({
-        type: "LANTANA_DASH_HELLO",
-        mode: "psk",
-        keyTag: dashboardKeyTag(this.pinHash),
+        type: "LANTANA_DASH2_HELLO",
+        dashboardId: code.dashboardId,
         clientNonce: this.clientNonce,
       });
-      this.callbacks.onStatus(`Menghubungi ${host}:${port}ÃÂ¢ÃÂÃÂ¦`);
+      this.callbacks.onStatus(`Menghubungi ${code.host}:${port}...`);
     } catch (error) {
       await this.close("Azalea connection failed");
       throw error;
@@ -117,8 +127,9 @@ export class DashboardCommunication {
     const oldSocket = this.socket;
     this.socket = null;
     this.cipher = null;
+    this.pendingSessionKey = null;
     this.phase = "disconnected";
-    this.host = "";
+    this.code = null;
     this.port = 0;
     this.pinHash = "";
     this.clientNonce = "";
@@ -126,21 +137,17 @@ export class DashboardCommunication {
   }
 
   async sendPlain(value: Record<string, unknown>): Promise<void> {
-    if (!this.socket?.isOpen) throw new Error("Socket belum terhubung.");
-    const sent = await this.socket.sendTo(
-      this.host,
-      this.port,
-      JSON.stringify(value),
-    );
+    if (!this.socket?.isOpen || !this.code) throw new Error("Socket belum terhubung.");
+    const sent = await this.socket.sendTo(this.code.host, this.port, JSON.stringify(value));
     if (!sent) throw new Error("Paket tidak terkirim ke server.");
   }
 
   async sendEncrypted(value: Record<string, unknown>): Promise<void> {
-    if (!this.socket?.isOpen || !this.cipher || this.phase !== "authenticated") {
+    if (!this.socket?.isOpen || !this.cipher || !this.code || this.phase !== "authenticated") {
       throw new Error("Sesi dashboard belum terautentikasi.");
     }
     const sent = await this.socket.sendTo(
-      this.host,
+      this.code.host,
       this.port,
       this.cipher.securePacketOut(JSON.stringify(value)),
     );
@@ -149,7 +156,7 @@ export class DashboardCommunication {
 
   private async handlePacket(packet: NetPacket): Promise<void> {
     const text = packetText(packet);
-    if (!text) return;
+    if (!text || !this.code) return;
 
     let plainMessage: any = null;
     try {
@@ -158,39 +165,28 @@ export class DashboardCommunication {
       plainMessage = null;
     }
     if (plainMessage && typeof plainMessage.type === "string") {
-      if (plainMessage.type === "LANTANA_DASH_CHALLENGE") {
-        if (
-          plainMessage.mode !== "psk" ||
-          !isDashboardNonce(plainMessage.serverNonce) ||
-          typeof plainMessage.serverProof !== "string"
-        ) {
+      if (plainMessage.type === "LANTANA_DASH2_CHALLENGE") {
+        if (this.phase !== "connecting" || !isDash2Nonce(plainMessage.serverNonce)) {
           throw new Error("Challenge server tidak valid.");
         }
-        const psk = dashboardPsk(this.pinHash);
-        const expected = dashboardServerProof(
-          psk,
-          this.clientNonce,
-          plainMessage.serverNonce,
-        );
-        if (!safeEqualHex(plainMessage.serverProof, expected)) {
-          throw new Error("Server gagal membuktikan identitasnya; periksa PIN.");
+        // Hanya kunci yang fingerprint-nya sama dengan kode dashboard yang dipakai.
+        const serverKey = pinnedServerKey(plainMessage.serverPublicKey, this.code.fingerprint);
+        if (!serverKey) {
+          throw new Error(
+            "Identitas server dashboard tidak cocok dengan kode dashboard. Jangan lanjutkan; hubungi admin.",
+          );
         }
-
-        this.cipher = new SecurityAgent();
-        this.cipher.setSessionKey(
-          deriveDashboardSessionKey(psk, this.clientNonce, plainMessage.serverNonce),
-        );
-        this.phase = "authenticating";
-        await this.sendPlain({
-          type: "LANTANA_DASH_AUTH",
-          mode: "psk",
-          proof: dashboardClientProof(
-            psk,
-            this.clientNonce,
-            plainMessage.serverNonce,
-          ),
+        const auth = clientSealAuth({
+          serverPublicKey: serverKey,
+          dashboardId: this.code.dashboardId,
+          clientNonce: this.clientNonce,
+          serverNonce: plainMessage.serverNonce,
+          pinHash: this.pinHash,
         });
-        this.callbacks.onStatus("Mengautentikasi dashboardÃÂ¢ÃÂÃÂ¦");
+        this.pendingSessionKey = auth.sessionKey;
+        this.phase = "authenticating";
+        await this.sendPlain({ type: "LANTANA_DASH2_AUTH", ...auth.message });
+        this.callbacks.onStatus("Mengautentikasi dashboard...");
         return;
       }
       if (
@@ -201,10 +197,20 @@ export class DashboardCommunication {
       }
     }
 
+    if (!this.cipher && this.pendingSessionKey) {
+      // AUTH_OK hanya bisa dibuat server pemegang kunci privat yang dipin.
+      this.cipher = new SecurityAgent();
+      this.cipher.setSessionKey(this.pendingSessionKey);
+      this.pendingSessionKey = null;
+    }
     if (!this.cipher) {
       throw new Error("Server mengirim data sebelum sesi aman siap.");
     }
     const decoded = this.cipher.securePacketIn(text);
+    if (!decoded) {
+      if (this.cipher.lastInFailure === "replay") return;
+      throw new Error("Pesan server tidak bisa didekripsi.");
+    }
     const message = JSON.parse(decoded);
     if (message?.type === "LANTANA_DASH_AUTH_OK") {
       this.phase = "authenticated";
