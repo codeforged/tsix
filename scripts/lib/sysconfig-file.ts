@@ -1,41 +1,84 @@
 import * as fs from "fs";
 import * as path from "path";
 import type { SysConfig } from "../../src/common/Config";
-import { formatSysConfigIni } from "../../src/common/SysConfigIni";
+import { Config } from "../../src/common/Config";
+import { BKFS } from "../../src/vfs/BKFS";
+import { formatSysConfigIni, mergeSysConfig, parseSysConfigIni, stripSecretLines } from "../../src/common/SysConfigIni";
+import { SYSTEM_CONFIG_PATH } from "../../src/common/SystemConfigFile";
 
 /**
- * Ada rahasia di sysconfig.conf → berkas wajib hanya bisa dibaca pemilik (0600).
- * (Kode jaringan MQTNL2 TIDAK di sini, melainkan di VFS /etc/mqtnl2.)
+ * Konfigurasi node untuk installer (SEC-35):
+ *   - `src/bootloader.conf` (host): bagian boot saja, tanpa rahasia.
+ *   - `/etc/sysconfig.conf` (VFS di system.db, root 0600): sisanya — ditulis
+ *     installer lewat `saveSystemConfig()` setelah database siap.
+ *   - `src/sysconfig.conf` lama dipensiunkan tanpa baris rahasia.
  */
-export function configHasSecrets(cfg: SysConfig): boolean {
-    return (
-        (cfg.network.interfaces ?? []).some((i) => !!i.password) ||
-        (cfg.network.tunnels ?? []).some((t) => !!t.psk)
-    );
+
+/** Tulis bootloader.conf secara atomik. Tidak berisi rahasia (mode biasa). */
+export function writeBootloader(file: string, cfg: SysConfig): void {
+    fs.mkdirSync(path.dirname(file), { recursive: true });
+    const tmp = `${file}.tmp-${process.pid}`;
+    fs.writeFileSync(tmp, formatSysConfigIni(cfg, Config.bootHeader(), "boot"), "utf8");
+    fs.renameSync(tmp, file);
 }
 
-export const SYSCONFIG_HEADER =
-    "src/sysconfig.conf — konfigurasi node TSIX (key-value, gaya /etc/fstab.conf).\n" +
-    "Aturan nilai: \"teks\" = string, a, b = array, true/false = boolean, 0o755 = oktal.\n" +
-    "Pemilih backend root: kernel.rootType = bkfs | host (lihat wiki/Virtual-File-System.md).";
-
 /**
- * Tulis sysconfig.conf secara atomik (berkas sementara lalu rename). Bila ada
- * rahasia (password broker, PSK tunnel) berkas dibuat
- * dengan mode 0600 sejak awal, jadi tidak pernah ada jeda saat ia terbaca
- * pengguna lain (SEC-21b/SEC-21c). Di Windows mode Unix tidak berpengaruh.
+ * readInstallerConfig(): nilai awal untuk prompt installer.
+ * Urutan sumber: default → `sysconfig.conf`/`.json` lama → `bootloader.conf`
+ * (bagian boot) → `/etc/sysconfig.conf` di database yang ada (bagian sistem).
  */
-export function writeSysConfig(file: string, cfg: SysConfig): void {
-    fs.mkdirSync(path.dirname(file), { recursive: true });
-    const secret = configHasSecrets(cfg);
-    const tmp = `${file}.tmp-${process.pid}`;
-    fs.writeFileSync(tmp, formatSysConfigIni(cfg, SYSCONFIG_HEADER), { encoding: "utf8", mode: secret ? 0o600 : 0o644 });
-    if (secret) {
+export function readInstallerConfig(srcDir: string, defaults: SysConfig): { config: SysConfig; notes: string[] } {
+    const notes: string[] = [];
+    let cfg = defaults;
+    const parse = (text: string, label: string): SysConfig => {
+        const { config, warnings } = parseSysConfigIni(text);
+        for (const w of warnings) notes.push(`${label}: ${w}`);
+        return config;
+    };
+
+    const legacyConf = path.join(srcDir, "sysconfig.conf");
+    const legacyJson = path.join(srcDir, "sysconfig.json");
+    if (fs.existsSync(legacyConf)) {
+        cfg = parse(fs.readFileSync(legacyConf, "utf8"), "src/sysconfig.conf");
+        notes.push("src/sysconfig.conf (old format) found — its values are used as defaults and it will be retired");
+    } else if (fs.existsSync(legacyJson)) {
         try {
-            fs.chmodSync(tmp, 0o600);
-        } catch (_) {
-            /* FS host tanpa mode Unix */
+            cfg = parse(formatSysConfigIni(JSON.parse(fs.readFileSync(legacyJson, "utf8"))), "src/sysconfig.json");
+        } catch (e: any) {
+            notes.push(`src/sysconfig.json is invalid (${e.message}) — using defaults`);
         }
     }
-    fs.renameSync(tmp, file);
+
+    const bootFile = path.join(srcDir, Config.FILE);
+    if (fs.existsSync(bootFile)) {
+        cfg = mergeSysConfig(parse(fs.readFileSync(bootFile, "utf8"), `src/${Config.FILE}`), cfg);
+    }
+
+    const dbPath = path.resolve(srcDir, "..", cfg.kernel.database || "system.db");
+    if (fs.existsSync(dbPath)) {
+        let db: BKFS | null = null;
+        try {
+            db = new BKFS(dbPath);
+            const text = db.read(SYSTEM_CONFIG_PATH);
+            if (text) cfg = mergeSysConfig(cfg, parse(text, SYSTEM_CONFIG_PATH));
+        } catch (e: any) {
+            notes.push(`cannot read ${SYSTEM_CONFIG_PATH} from ${path.basename(dbPath)} (${e.message})`);
+        } finally {
+            db?.close();
+        }
+    }
+    return { config: cfg, notes };
+}
+
+/** Pensiunkan `sysconfig.conf` lama: tulis `.migrated` tanpa rahasia, hapus aslinya. */
+export function retireLegacyHostConfig(srcDir: string): string | null {
+    const legacy = path.join(srcDir, "sysconfig.conf");
+    if (!fs.existsSync(legacy)) return null;
+    const retired = `${legacy}.migrated`;
+    const note =
+        `# Dipensiunkan ${new Date().toISOString()} oleh installer (SEC-35): isinya sekarang ada di\n` +
+        `# src/${Config.FILE} (boot) dan ${SYSTEM_CONFIG_PATH} di VFS. Baris rahasia sudah dibuang.\n\n`;
+    fs.writeFileSync(retired, note + stripSecretLines(fs.readFileSync(legacy, "utf8")), "utf8");
+    fs.unlinkSync(legacy);
+    return retired;
 }

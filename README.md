@@ -256,7 +256,7 @@ TSIX is under active security hardening and is **not yet safe for production** o
 
 Recommended setup until these are resolved:
 
-- Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `sysconfig.conf`.
+- Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `/etc/sysconfig.conf` (inside TSIX, root-only).
 - Give every node a unique hostname (the installer refuses common names such as `tsix`).
 - Remote daemons (`tsshd`, `scpd`) are disabled by default; enable only what you use.
 - Change the default `root` password (the installer requires it).
@@ -274,7 +274,7 @@ Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY
 
 ### Fresh Install
 
-A fresh TSIX image is built with the `tsix:install` script (deliberately not named `install`, which npm would run automatically on every `npm install`). It creates a brand new database (`.db`) from the bundled root filesystem (`src/mirror` + `src/common`), asks for a few configuration values interactively, and writes them into `src/sysconfig.conf` (key-value, gaya `/etc/fstab.conf`).
+A fresh TSIX image is built with the `tsix:install` script (deliberately not named `install`, which npm would run automatically on every `npm install`). It creates a brand new database (`.db`) from the bundled root filesystem (`src/mirror` + `src/common`), asks for a few configuration values interactively, and writes them into two key-value files: `src/bootloader.conf` on the host (only what is needed before the root filesystem is mounted: database, root type, logging) and `/etc/sysconfig.conf` inside the TSIX filesystem (hostname, network interfaces, broker credentials, tunnels; root:root 0600). An old `src/sysconfig.conf` is split into these two automatically and renamed to `src/sysconfig.conf.migrated` without its secrets.
 
 ```bash
 git clone https://github.com/yourusername/tsix.git
@@ -300,7 +300,7 @@ The installer will ask you for:
 > - The interactive installer **requires** a new root password while the bundled `root` / `root` is still in place, and refuses `root` as the new password. Later, change it with `passwd` inside TSIX.
 > - `root` / `root` is a **documented development default**, not a secret. While root still uses it (e.g. after `--defaults`), remote root login over `tssh` is refused; console login works but warns you to run `passwd`.
 
-After installation, `src/sysconfig.conf` points to the new database and the system is ready to boot:
+After installation, `src/bootloader.conf` points to the new database and the system is ready to boot:
 
 ```bash
 npm start
@@ -313,7 +313,7 @@ npm run tsix:install                              # interactive, db path from sy
 npm run tsix:install -- --path data/tsix.db       # install to a specific database file
 npm run tsix:install -- --path data/tsix.db --force   # overwrite an existing db (auto-backup)
 npm run tsix:install -- --defaults                # non-interactive, use all defaults
-npm run tsix:install -- --no-config               # skip writing src/sysconfig.conf
+npm run tsix:install -- --no-config               # skip writing bootloader.conf and /etc/sysconfig.conf
 ```
 
 ### Development vs Production Mode
@@ -375,7 +375,7 @@ npm run tpkg:manifest        # regenerate the TPKG catalog (base-system from the
 node scripts/clean_bloat.js  # truncate syslog + vacuum the database
 ```
 
-All scripts resolve the default database path from `kernel.database` in `src/sysconfig.conf` (shared via `scripts/lib/db-path.ts`), so they stay in sync with the path chosen at install time.
+All scripts resolve the default database path from `kernel.database` in `src/bootloader.conf` (shared via `scripts/lib/db-path.ts`), so they stay in sync with the path chosen at install time.
 
 ### GUI Mode
 

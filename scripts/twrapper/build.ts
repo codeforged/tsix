@@ -3,7 +3,7 @@ import * as fs from "fs";
 import * as os from "os";
 import * as path from "path";
 import { BKFS } from "../../src/vfs/BKFS";
-import { scrubSysconfigForDistro } from "../lib/distro-sysconfig";
+import { bootloaderForDistro } from "../lib/distro-sysconfig";
 import { populateRootfs } from "../lib/rootfs-image";
 
 interface PackageItem {
@@ -68,7 +68,6 @@ const INSTALLER_FILES = [
     "scripts/lib/text-file.ts",
     "scripts/lib/user-account.ts",
     "src/main.ts",
-    "src/sysconfig.conf",
     "src/userland/WorkerEntry.js",
     "src/userland/VfsModuleResolver.js",
 ];
@@ -306,7 +305,8 @@ function readKernelVersion(): string {
 }
 
 /**
- * transformSysconfig(): selaraskan identitas kernel di `src/sysconfig.conf`.
+ * transformSysconfig(): bangun `src/bootloader.conf` distro (bagian boot saja, SEC-35)
+ * dan selaraskan identitas kernel.
  *
  * `version` ← versi kernel (`src/kernel/Kernel.ts`) dan `distroName` ← nama distro
  * pada recipe. Mode produksi (`--no-mirror`) juga memaksa `database`/`rootType`
@@ -315,7 +315,7 @@ function readKernelVersion(): string {
  */
 function transformSysconfig(bytes: Buffer, recipe: Recipe, kernelVersion: string, noMirror: boolean = false): Buffer {
     // Rahasia & identitas node builder tidak boleh ikut paket distro (SEC-21b/c).
-    const text = scrubSysconfigForDistro(bytes.toString("utf8"));
+    const text = bootloaderForDistro(bytes.toString("utf8"));
     const eol = text.includes("\r\n") ? "\r\n" : "\n";
     const lines = text.split(/\r?\n/);
     // Kunci yang diganti, per bagian.
@@ -353,7 +353,7 @@ function transformSysconfig(bytes: Buffer, recipe: Recipe, kernelVersion: string
     for (const [name, sectionUpdates] of Object.entries(updates)) {
         for (const key of Object.keys(sectionUpdates)) {
             if (!seen.has(`${name}.${key}`)) {
-                throw new Error(`sysconfig.conf: kunci '${key}' tidak ditemukan di bagian [${name}].`);
+                throw new Error(`bootloader.conf: kunci '${key}' tidak ditemukan di bagian [${name}].`);
             }
         }
     }
@@ -509,6 +509,11 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
     }
 
     for (const source of INSTALLER_FILES) addSource(outputs, source);
+    // Konfigurasi BOOT saja (SEC-35): dari bootloader.conf builder, atau dari
+    // sysconfig.conf lama bila builder belum dimigrasi. Isinya disaring di
+    // transformSysconfig() (bootloaderForDistro); jaringan/rahasia tidak ikut.
+    const bootSource = fs.existsSync(path.join(ROOT, "src/bootloader.conf")) ? "src/bootloader.conf" : "src/sysconfig.conf";
+    addSource(outputs, bootSource, "src/bootloader.conf");
     for (const relative of walkFiles(path.join(ROOT, "src/common"))) {
         addSource(outputs, `src/common/${relative}`);
     }
@@ -535,10 +540,10 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
         bytes: transformPackageJson(packageJson.bytes),
     });
 
-    // Selaraskan identitas distro (version + distroName) di sysconfig.conf.
-    const sysconfig = outputs.get("src/sysconfig.conf");
-    if (!sysconfig) throw new Error("src/sysconfig.conf was not included.");
-    outputs.set("src/sysconfig.conf", {
+    // Selaraskan identitas distro (version + distroName) di bootloader.conf.
+    const sysconfig = outputs.get("src/bootloader.conf");
+    if (!sysconfig) throw new Error("src/bootloader.conf was not included.");
+    outputs.set("src/bootloader.conf", {
         ...sysconfig,
         bytes: transformSysconfig(sysconfig.bytes, recipe, readKernelVersion(), options.noMirror),
     });
@@ -660,6 +665,9 @@ function buildRootfsDatabase(
             }
             // Kode jaringan MQTNL2 = rahasia per instalasi (SEC-21c): image publik
             // tidak boleh membawanya; installer / `tsix-net` yang membuatnya.
+            if (bkfs.exists("/etc/sysconfig.conf")) {
+                throw new Error("Production image must not ship /etc/sysconfig.conf (network settings are per installation).");
+            }
             if (bkfs.exists("/etc/mqtnl2")) {
                 throw new Error("Production image must not ship /etc/mqtnl2 (MQTNL2 join codes are per installation).");
             }

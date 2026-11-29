@@ -139,7 +139,7 @@ Setiap node menghasilkan **Visual Identity** — pola warna ANSI unik yang bisa 
 
 ## Konfigurasi Network
 
-Konfigurasi interface di `src/sysconfig.conf` (key-value, gaya `/etc/fstab.conf`):
+Konfigurasi interface di `/etc/sysconfig.conf` di dalam TSIX (root 0600; key-value, gaya `/etc/fstab.conf`). Berkas ini dibuat installer; `src/sysconfig.conf` lama dimigrasi otomatis saat boot pertama:
 
 ```ini
 [network]
@@ -164,7 +164,7 @@ defaultPort = 1883
 | Perintah                 | Deskripsi                                                                                       |
 | ------------------------ | ----------------------------------------------------------------------------------------------- |
 | `ifconfig`               | Menampilkan status interface (IP, MAC, Rx/Tx stats)                                             |
-| `ifconfig <dev\|addr>`   | Ubah interface default saat runtime (mis. `ifconfig smqtnl1`) — tanpa mengubah `sysconfig.conf` |
+| `ifconfig <dev\|addr>`   | Ubah interface default saat runtime (mis. `ifconfig smqtnl1`) — tanpa mengubah `/etc/sysconfig.conf` |
 | `ping <node>`            | Cek konektivitas ke node lain                                                                   |
 | `scanif`                 | Broadcast ping (default, cari interface online) & scan port terbuka (`-p <ports> <node>`)       |
 | `nettop`                 | Monitor traffic real-time (like `htop` for network)                                             |

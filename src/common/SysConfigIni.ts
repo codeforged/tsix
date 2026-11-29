@@ -541,15 +541,51 @@ function pushSection(
     out.push("");
 }
 
-/** formatSysConfigIni(): `SysConfig` → teks `sysconfig.conf`. */
-export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
+/**
+ * Bagian konfigurasi (SEC-35):
+ *   - "boot"   → `src/bootloader.conf` di host: dibutuhkan SEBELUM root `/` terpasang.
+ *   - "system" → `/etc/sysconfig.conf` di VFS (root 0600): sisanya, termasuk rahasia.
+ */
+export type SysConfigPart = "boot" | "system";
+export const BOOT_SECTIONS: ReadonlySet<string> = new Set(["kernel", "logger", "scheduler"]);
+
+export function sectionPart(name: string): SysConfigPart {
+    return BOOT_SECTIONS.has(name) ? "boot" : "system";
+}
+
+/** Section di `content` yang seharusnya ada di berkas bagian LAIN. */
+export function misplacedSections(content: string, part: SysConfigPart): string[] {
+    return parseIni(content).order.filter((name) => isKnownSection(name) && sectionPart(name) !== part);
+}
+
+/** Gabungkan hasil parse kedua berkas: boot dari `boot`, sisanya dari `system`. */
+export function mergeSysConfig(boot: SysConfig, system: SysConfig): SysConfig {
+    return { ...system, kernel: boot.kernel, logger: boot.logger, scheduler: boot.scheduler };
+}
+
+/**
+ * stripSecretLines(): buang baris rahasia (`password`, `psk`, `networkCode`), juga
+ * yang hanya dikomentari. Dipakai saat berkas host lama dipensiunkan.
+ */
+export function stripSecretLines(text: string): string {
+    const eol = text.includes("\r\n") ? "\r\n" : "\n";
+    return text
+        .split(/\r?\n/)
+        .filter((line) => !/^\s*[#;]?\s*(password|psk|networkCode)\s*=/i.test(line))
+        .join(eol);
+}
+
+/** formatSysConfigIni(): `SysConfig` → teks INI. `part` memilih bagian (default semua). */
+export function formatSysConfigIni(cfg: SysConfig, header?: string, part: "all" | SysConfigPart = "all"): string {
+    const boot = part !== "system";
+    const system = part !== "boot";
     const out: string[] = [];
     if (header) {
         out.push(...header.split("\n").map((line) => (line.startsWith("#") ? line : `# ${line}`)));
         out.push("");
     }
 
-    pushSection(out, "kernel", [
+    if (boot) pushSection(out, "kernel", [
         ["version", cfg.kernel.version],
         ["database", cfg.kernel.database],
         ["rootType", cfg.kernel.rootType ?? "bkfs"],
@@ -560,13 +596,13 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         ["engineName", cfg.kernel.engineName],
     ]);
 
-    pushSection(out, "logger", [
+    if (boot) pushSection(out, "logger", [
         ["defaultLevel", cfg.logger.defaultLevel],
         ["logFile", cfg.logger.logFile],
         ["enableConsole", cfg.logger.enableConsole ?? false],
     ]);
 
-    pushSection(out, "scheduler", [
+    if (boot) pushSection(out, "scheduler", [
         ["workerEntryPath", cfg.scheduler.workerEntryPath],
         ["defaultPath", cfg.scheduler.defaultPath],
         ["defaultCwd", cfg.scheduler.defaultCwd],
@@ -576,7 +612,7 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         ["workerMaxYoungGenMb", cfg.scheduler.workerMaxYoungGenMb ?? 32],
     ]);
 
-    pushSection(out, "shell", [
+    if (system) pushSection(out, "shell", [
         ["defaultUser", cfg.shell.defaultUser],
         ["defaultHostname", cfg.shell.defaultHostname],
         ["promptFormat", cfg.shell.promptFormat],
@@ -587,12 +623,12 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         ["loginCount", cfg.shell.loginCount],
     ]);
 
-    pushSection(out, "network", [
+    if (system) pushSection(out, "network", [
         ["defaultDevice", cfg.network.defaultDevice],
         ["interfaces", cfg.network.interfaces.map((i) => i.deviceName).join(", ")],
     ]);
 
-    for (const iface of cfg.network.interfaces) {
+    for (const iface of system ? cfg.network.interfaces : []) {
         const rows: Array<[string, string | number | boolean | undefined]> = [
             ["broker", iface.broker],
             ["address", iface.address],
@@ -609,7 +645,7 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
     // berubah bentuk saat di-format ulang. Key yang tidak di-set TIDAK ditulis
     // sebagai baris kosong: `port = ` (kosong) akan diperingatkan parser
     // sebagai "bukan angka" saat berkas dibaca kembali.
-    for (const tun of cfg.network.tunnels ?? []) {
+    for (const tun of system ? cfg.network.tunnels ?? [] : []) {
         const rows: Array<[string, string | number | boolean | undefined]> = [
             ["broker", tun.broker],
             ["address", tun.address],
@@ -630,7 +666,7 @@ export function formatSysConfigIni(cfg: SysConfig, header?: string): string {
         pushSection(out, `${TUNNEL_PREFIX}${tun.deviceName}`, rows);
     }
 
-    for (const [devName, device] of Object.entries(cfg.devices ?? {})) {
+    for (const [devName, device] of Object.entries(system ? cfg.devices ?? {} : {})) {
         pushSection(out, `${DEVICE_PREFIX}${devName}`, [
             ["mode", device.mode === undefined ? undefined : `0o${device.mode.toString(8)}`],
             ["uid", device.uid],

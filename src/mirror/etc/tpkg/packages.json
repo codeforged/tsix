@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.4.0.20261128.1",
+            "version": "0.4.0.20261129.1",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -272,6 +272,11 @@
                     "src": "/lib/common/SysConfigIni.ts",
                     "dst": "/lib/common/SysConfigIni.ts",
                     "hostDst": "src/common/SysConfigIni.ts"
+                },
+                {
+                    "src": "/lib/common/SystemConfigFile.ts",
+                    "dst": "/lib/common/SystemConfigFile.ts",
+                    "hostDst": "src/common/SystemConfigFile.ts"
                 },
                 {
                     "src": "/lib/common/TrustedPrograms.ts",

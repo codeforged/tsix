@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-11-29
+
+### Konfigurasi node dua tahap: `bootloader.conf` (host) + `/etc/sysconfig.conf` (VFS)
+
+- **Versi:** kernel dan base-system `0.4.0.20261129.1`.
+- **Perubahan:** kernel membaca `src/bootloader.conf` (boot saja) sebelum root terpasang, lalu
+  `/etc/sysconfig.conf` dari VFS (root 0600) sebelum TTY dan interface dibuat. Password broker
+  dan PSK tunnel tidak lagi disimpan di host. `src/sysconfig.conf` lama dimigrasi otomatis saat
+  boot pertama. Rincian: `wiki/changelogs/sysconfig.md`.
+- **Oleh:** Claude · **Laporan:** kakang
+
+---
 ## 2026-11-28
 
 ### MQTNL2 — lapisan jaringan terenkripsi dan terautentikasi (kernel 0.4.0)

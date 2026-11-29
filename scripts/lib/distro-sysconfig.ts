@@ -1,49 +1,25 @@
-/**
- * scrubSysconfigForDistro(): bersihkan `src/sysconfig.conf` mesin builder
- * sebelum ikut dikemas ke distro twrapper.
- *
- * Builder memakai sysconfig.conf miliknya sendiri sebagai template, jadi tanpa
- * langkah ini paket distro membawa rahasia dan identitas node builder:
- *   - `password` broker, `psk` tunnel, `networkCode` lama — termasuk baris yang
- *     hanya dikomentari;
- *   - seluruh seksi `[tunnel.*]` (peer, broker relay, PSK: khusus node builder);
- *   - hostname/alamat builder → diganti `tsix`, yang ditolak installer sehingga
- *     node baru selalu diberi nama unik (dua node dengan nama sama bentrok).
- * Komentar, urutan, dan akhir baris lainnya dipertahankan.
- */
-const SECRET_KEYS = new Set(["password", "psk", "networkcode"]);
-const PLACEHOLDER_HOST = "tsix";
+import { BOOT_SECTIONS, stripSecretLines } from "../../src/common/SysConfigIni";
+import { Config } from "../../src/common/Config";
 
-export function scrubSysconfigForDistro(text: string): string {
+/**
+ * bootloaderForDistro(): bangun `src/bootloader.conf` untuk paket distro dari
+ * konfigurasi mesin builder (`bootloader.conf`, atau `sysconfig.conf` lama).
+ *
+ * Paket distro hanya membawa bagian BOOT (`[kernel]` `[logger]` `[scheduler]`,
+ * SEC-35). Shell, jaringan, tunnel, dan device milik node builder tidak pernah
+ * ikut: installer node baru menulis `/etc/sysconfig.conf` sendiri di VFS. Baris
+ * rahasia dibuang juga, untuk berjaga-jaga. Komentar di luar section, urutan,
+ * dan akhir baris dipertahankan.
+ */
+export function bootloaderForDistro(text: string): string {
     const eol = text.includes("\r\n") ? "\r\n" : "\n";
-    const out: string[] = [];
-    let section = "";
+    // Header builder dibuang (bisa menyebut berkas/migrasi lama); diganti header bootloader.conf.
+    const out: string[] = [...Config.bootHeader().split("\n").map((l) => `# ${l}`), ""];
+    let keep = false;
     for (const line of text.split(/\r?\n/)) {
         const sec = line.match(/^\s*\[([^\]]+)\]\s*$/);
-        if (sec) {
-            section = sec[1].trim().toLowerCase();
-            if (section.startsWith("tunnel.")) continue;
-            out.push(line);
-            continue;
-        }
-        if (section.startsWith("tunnel.")) continue;
-
-        const kv = line.match(/^(\s*#?\s*)([A-Za-z0-9_.]+)(\s*=\s*)(.*)$/);
-        if (kv) {
-            const key = kv[2].toLowerCase();
-            if (SECRET_KEYS.has(key)) continue;
-            const commented = kv[1].includes("#");
-            if (!commented && section === "shell" && key === "defaulthostname") {
-                out.push(`${kv[1]}${kv[2]}${kv[3]}${PLACEHOLDER_HOST}`);
-                continue;
-            }
-            if (section.startsWith("iface.") && key === "address") {
-                if (commented) continue; // contoh alamat builder (mis. `# address = wintsix_2`)
-                out.push(`${kv[1]}${kv[2]}${kv[3]}${PLACEHOLDER_HOST}`);
-                continue;
-            }
-        }
-        out.push(line);
+        if (sec) keep = BOOT_SECTIONS.has(sec[1].trim().toLowerCase());
+        if (keep) out.push(line);
     }
-    return out.join(eol);
+    return stripSecretLines(out.join(eol));
 }

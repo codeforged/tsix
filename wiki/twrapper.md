@@ -127,7 +127,7 @@ Untuk `repositoryPackages`, sumber tidak ditaruh di lokasi VFS final, melainkan 
 
 ## Berkas yang selalu disertakan
 
-**`INSTALLER_FILES`** (disalin apa adanya): `LICENSE`, `bootstrap.sh`, `bootstrap.bat`, `package.json`, `package-lock.json`, `tsconfig.json`, `scripts/install.ts`, beberapa `scripts/lib/*.ts`, `src/main.ts`, `src/sysconfig.conf`, serta sidecar `src/userland/WorkerEntry.js` dan `src/userland/VfsModuleResolver.js`.
+**`INSTALLER_FILES`** (disalin apa adanya): `LICENSE`, `bootstrap.sh`, `bootstrap.bat`, `package.json`, `package-lock.json`, `tsconfig.json`, `scripts/install.ts`, beberapa `scripts/lib/*.ts`, `src/main.ts`, `src/bootloader.conf` (dibangun dari konfigurasi builder: hanya `[kernel]` `[logger]` `[scheduler]`, SEC-35), serta sidecar `src/userland/WorkerEntry.js` dan `src/userland/VfsModuleResolver.js`.
 
 **Direktori yang di-_walk_** — semua `*.ts`/`*.js`/`*.json` (kecuali `*.test.*`/`*.spec.*` dan file berawalan titik):
 
@@ -161,10 +161,16 @@ npm run tsix:install
 
 `README.md` distro juga dibuat otomatis dari isi recipe.
 
-### Identitas distro dan kernel (`src/sysconfig.conf`)
+### Konfigurasi boot distro (`src/bootloader.conf`)
 
-Saat build, Twrapper menyelaraskan dua kunci di bagian `[kernel]` dari
-`src/sysconfig.conf` dari dua sumber:
+Paket distro hanya membawa `src/bootloader.conf`, dibangun dari `src/bootloader.conf`
+mesin builder (atau `src/sysconfig.conf` lama bila belum dimigrasi). Hanya section
+`[kernel]`, `[logger]`, `[scheduler]` yang ikut. Shell, jaringan, tunnel, dan device
+milik builder **tidak pernah ikut** (SEC-35); installer node baru menulis
+`/etc/sysconfig.conf` sendiri di VFS. Image produksi yang membawa `/etc/sysconfig.conf`
+atau `/etc/mqtnl2` ditolak builder.
+
+Twrapper juga menyelaraskan dua kunci di bagian `[kernel]` dari dua sumber:
 
 - `version` ← `private version` di `Kernel.ts`
 - `distroName` ← `distro.name` di recipe yang dipilih
@@ -200,7 +206,7 @@ VFS. `--no-mirror` membangun image seperti itu:
 | Rootfs | File di `src/mirror/**` | Sudah di dalam `system.db` |
 | Program (`/bin`, `/sbin`, `/opt`, …) | `.ts` + sidecar `.js` (sourcemap inline) | **`.js` saja**, tanpa sourcemap |
 | Framework `/lib/**` | `.ts` + sidecar `.js` | **`.ts` saja** (kernel meng-compile `/lib/*.ts` ke cache saat boot) |
-| `src/sysconfig.conf` | apa adanya | dipaksa `database = system.db`, `rootType = bkfs` |
+| `src/bootloader.conf` | bagian boot konfigurasi builder | sama, dipaksa `database = system.db`, `rootType = bkfs` |
 | `npm run tsix:install` | membuat DB baru dari `src/mirror` (tanya nama file DB) | **tidak** tanya nama DB, tidak sync ulang — hanya hostname, user, broker, password root |
 | Akun root | terkunci sampai install | terkunci sampai install |
 

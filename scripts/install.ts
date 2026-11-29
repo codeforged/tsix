@@ -9,8 +9,9 @@ import * as path from "path";
 import * as readline from "readline/promises";
 import * as bcrypt from "bcryptjs";
 import type { SysConfig } from "../src/common/Config";
-import { createDefaultSysConfig, parseSysConfigIni } from "../src/common/SysConfigIni";
-import { writeSysConfig } from "./lib/sysconfig-file";
+import { createDefaultSysConfig } from "../src/common/SysConfigIni";
+import { readInstallerConfig, retireLegacyHostConfig, writeBootloader } from "./lib/sysconfig-file";
+import { SYSTEM_CONFIG_PATH, saveSystemConfig } from "../src/common/SystemConfigFile";
 import { codeFsFromVfs, mqtnl2AddressProblem, saveNetworkCode } from "../src/common/mqtnl2/NetworkCodeFile";
 import { decodeJoinCode, deriveNetwork, encodeJoinCode, generateNetworkSecret } from "../src/common/mqtnl2/Mqtnl2Keys";
 
@@ -22,7 +23,7 @@ import { decodeJoinCode, deriveNetwork, encodeJoinCode, generateNetworkSecret } 
  *   DEVELOPMENT (ada `src/mirror/`) — checkout repo atau distro hasil
  *   `npm run distro:twrapper`:
  *     1. Tanya konfigurasi (hostname, user, broker MQTT, nama file database, root).
- *     2. Tulis src/sysconfig.conf.
+ *     2. Tulis src/bootloader.conf (boot) + /etc/sysconfig.conf di VFS (sisanya, SEC-35).
  *     3. Buat file database .db yang BENAR-BENAR BARU (file lama di-backup).
  *     4. Sinkronkan src/mirror (rootfs) + src/common ke database baru.
  *     5. (Opsional) akun user biasa + home; password root.
@@ -31,14 +32,14 @@ import { decodeJoinCode, deriveNetwork, encodeJoinCode, generateNetworkSecret } 
  *   `npm run distro:twrapper -- --no-mirror`: rootfs SUDAH ada di `system.db`
  *   (dibuat saat build), jadi:
  *     - TIDAK ada prompt nama database dan TIDAK ada sinkronisasi rootfs;
- *     - database yang ada (`kernel.database` di sysconfig.conf) dibuka apa adanya;
+ *     - database yang ada (`kernel.database` di bootloader.conf) dibuka apa adanya;
  *     - konfigurasi node, akun user, dan password root tetap ditanyakan.
  *
  * Cara pakai (dari root project):
  *   npm run tsix:install                     -> interaktif dari checkout repo
  *   npm run tsix:install                -> interaktif dari paket distro
  *   npm run tsix:install -- --defaults  -> non-interaktif (root tetap terkunci jika baru)
- *   npm run tsix:install -- --no-config -> lewati penulisan src/sysconfig.conf
+ *   npm run tsix:install -- --no-config -> lewati penulisan konfigurasi
  */
 
 interface InstallOptions {
@@ -52,10 +53,9 @@ interface InstallOptions {
 
 const MIRROR_ROOT = path.resolve(__dirname, "../src/mirror");
 const COMMON_ROOT = path.resolve(__dirname, "../src/common");
-const CONFIG_PATH = path.resolve(__dirname, "../src/sysconfig.conf");
+/** Konfigurasi BOOT di host (SEC-35); sisanya di /etc/sysconfig.conf dalam VFS. */
+const CONFIG_PATH = path.resolve(__dirname, "../src/bootloader.conf");
 
-/** Konfigurasi lama (JSON) — dimigrasi otomatis sekali, lalu tidak dipakai lagi. */
-const LEGACY_CONFIG_PATH = path.resolve(__dirname, "../src/sysconfig.json");
 const PROJECT_ROOT = path.resolve(__dirname, "..");
 
 /**
@@ -83,10 +83,10 @@ function parseArgs(argv: string[]): InstallOptions {
     else if (a === "--help" || a === "-h") {
       console.log(`Usage: npm run tsix:install -- [options]
 
-  --path <db>    Database path (default: from sysconfig.conf)
+  --path <db>    Database path (default: from bootloader.conf)
   --force        Overwrite an existing database (backed up automatically; development mode only)
   --defaults     Non-interactive: use all default values
-  --no-config    Skip writing src/sysconfig.conf
+  --no-config    Skip writing src/bootloader.conf and /etc/sysconfig.conf
   --new-network          Create a new MQTNL2 network (non-interactive)
   --network-code <code>  Join an existing MQTNL2 network (code from 'tsix-net show')
 
@@ -133,49 +133,24 @@ function createDefaultConfig(): SysConfig {
   return cfg;
 }
 
+/**
+ * loadConfig(): nilai awal prompt (SEC-35): default → sysconfig.conf/.json lama →
+ * bootloader.conf → /etc/sysconfig.conf di database yang ada.
+ */
 function loadConfig(): SysConfig {
-  // Konfigurasi AKTIF: format key-value (`sysconfig.conf`).
-  if (fs.existsSync(CONFIG_PATH)) {
-    try {
-      const { config, warnings } = parseSysConfigIni(fs.readFileSync(CONFIG_PATH, "utf8"));
-      for (const message of warnings) console.log(`[INSTALL] src/sysconfig.conf: ${message}`);
-      return config;
-    } catch (e: any) {
-      console.log(
-        `[INSTALL] src/sysconfig.conf tidak valid (${e.message}) — memakai konfigurasi default.`,
-      );
-      return createDefaultConfig();
-    }
-  }
-
-  // MIGRASI sekali-jalan dari format lama (JSON) — sama seperti kernel
-  // (`Config.load()`), supaya node lama tidak kehilangan konfigurasinya.
-  if (fs.existsSync(LEGACY_CONFIG_PATH)) {
-    try {
-      const legacy = JSON.parse(fs.readFileSync(LEGACY_CONFIG_PATH, "utf8")) as SysConfig;
-      console.log("[INSTALL] src/sysconfig.json lama ditemukan — dimigrasi ke sysconfig.conf.");
-      return legacy;
-    } catch (e: any) {
-      console.log(
-        `[INSTALL] src/sysconfig.json tidak valid (${e.message}) — memakai konfigurasi default.`,
-      );
-      return createDefaultConfig();
-    }
-  }
-
-  console.log("[INSTALL] src/sysconfig.conf belum ada — memakai konfigurasi default.");
-  return createDefaultConfig();
+  const { config, notes } = readInstallerConfig(path.dirname(CONFIG_PATH), createDefaultConfig());
+  for (const note of notes) console.log(`[INSTALL] ${note}`);
+  return config;
 }
 
 /**
- * saveConfig(): Tulis konfigurasi sebagai key-value (gaya `/etc/fstab.conf`).
- * Berkas `.json` lama (kalau ada) SENGAJA dibiarkan: ia berhenti dipakai, tapi
- * tetap milik admin sampai dihapus sendiri.
+ * saveConfig(): bagian BOOT ke src/bootloader.conf (host, tanpa rahasia). Bagian
+ * sistem (jaringan, password broker, PSK tunnel) ditulis ke /etc/sysconfig.conf
+ * di dalam database setelah database siap (lihat langkah 4.7).
  */
 function saveConfig(cfg: SysConfig): void {
-  // Password broker / kode jaringan → berkas 0600 (SEC-21b/SEC-21c).
-  writeSysConfig(CONFIG_PATH, cfg);
-  console.log(`[INSTALL] Konfigurasi ditulis ke: ${CONFIG_PATH}`);
+  writeBootloader(CONFIG_PATH, cfg);
+  console.log(`[INSTALL] Boot configuration written to: ${CONFIG_PATH}`);
 }
 
 async function prompt(
@@ -626,6 +601,18 @@ async function main() {
       }
     }
 
+    // ============ 4.7 KONFIGURASI SISTEM DI VFS (SEC-35) ============
+    // Shell, jaringan, password broker, PSK tunnel → /etc/sysconfig.conf (root 0600)
+    // di dalam database; host hanya menyimpan bootloader.conf tanpa rahasia.
+    if (opts.writeConfig) {
+      await saveSystemConfig(codeFsFromVfs(bkfs), cfg);
+      console.log(`[INSTALL] System configuration written to ${SYSTEM_CONFIG_PATH} (root 0600, inside the database).`);
+      const retired = retireLegacyHostConfig(path.dirname(CONFIG_PATH));
+      if (retired) {
+        console.log(`[INSTALL] Old src/sysconfig.conf retired → ${path.relative(PROJECT_ROOT, retired)} (secrets removed).`);
+      }
+    }
+
     // ============ 5. PASSWORD ROOT (OPSIONAL) ============
     if (rootPassword) {
       const hash = bcrypt.hashSync(rootPassword, bcrypt.genSaltSync(10));
@@ -674,7 +661,7 @@ async function main() {
     console.log(`           Mode     : ${PRODUCTION_MODE ? "production (no src/mirror)" : "development (src/mirror)"}`);
     console.log(`           DB       : ${dbPath}`);
     console.log(
-      `           Hostname : ${cfg.shell.defaultHostname}  (lihat src/sysconfig.conf)`,
+      `           Hostname : ${cfg.shell.defaultHostname}  (see /etc/sysconfig.conf inside TSIX)`,
     );
     console.log(`           Network  : ${networkSummary}`);
     console.log("           Jalankan dengan: npm start");

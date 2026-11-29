@@ -184,7 +184,7 @@ function matchesPathPrefix(relativePath: string, prefix: string): boolean {
 function isSensitivePath(relativePath: string): boolean {
     const name = path.posix.basename(relativePath).toLowerCase();
     if (relativePath === "src/mirror/etc/tpkg/keys/public.pem") return false;
-    if (relativePath === "src/sysconfig.conf" || relativePath === "src/sysconfig.json") {
+    if (["src/sysconfig.conf", "src/sysconfig.json", "src/bootloader.conf", "src/sysconfig.conf.migrated"].includes(relativePath)) {
         return true;
     }
 

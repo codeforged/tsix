@@ -19,6 +19,11 @@ systembak.db
 # migrasi sekali-jalan (lihat src/common/Config.ts).
 src/sysconfig.conf
 src/sysconfig.json
+# SEC-35: konfigurasi boot di host (path database, dll) + berkas lama yang dipensiunkan.
+src/bootloader.conf
+src/sysconfig.conf.migrated
+# Konfigurasi sistem tinggal di VFS; jangan pernah ikut src/mirror.
+src/mirror/etc/sysconfig.conf
 
 # --- Node.js ---
 node_modules/

@@ -45,7 +45,7 @@ import { std } from "@tsix/Application";
 export class Kernel {
     // Versi kernel saat ini
     private codename: string = "Dinawari";
-    private version: string = "0.4.0.20261128.1";
+    private version: string = "0.4.0.20261129.1";
 
     public getCodename(): string {
         return this.codename;
@@ -712,6 +712,22 @@ export class Kernel {
         // "host" — default nosuid untuk host/netfs hanya untuk mount tambahan (SEC-11).
         this.mountManager.mount("/", root.driver, root.type, root.source, false, undefined, undefined, true);
         this.bootLogEnd(true);
+
+        // Tahap 2 konfigurasi (SEC-35): shell/jaringan/tunnel/device dari VFS
+        // `/etc/sysconfig.conf` (root 0600) — SEBELUM TTY dan interface dibuat.
+        // Root mode `host`: pemilik berkas berasal dari host, bukan dari TSIX.
+        try {
+            const notes = await Config.loadSystem(codeFsFromVfs(root.driver as any), {
+                trustOwnership: root.type === "host",
+            });
+            for (const note of notes) {
+                const bad = /must be owned|not found|failed|readable by other/i.test(note);
+                this.bootLog(`CONFIG: ${note}`, !bad);
+                if (bad) this.logger.warn(`[CONFIG] ${note}`);
+            }
+        } catch (e: any) {
+            this.bootLog(`CONFIG: cannot load ${"/etc/sysconfig.conf"} (${e?.message ?? e}); using defaults`, false);
+        }
 
         // Mode host = mode EKSPERIMEN, dan itu ditulis di boot log secara sengaja.
         // BKFS adalah root yang dimaksud desainnya (transaksi/WAL, isolasi, backup = 1

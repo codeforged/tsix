@@ -4,6 +4,33 @@
 
 ---
 
+## 2026-11-29
+
+### `sysconfig.conf` dipecah: `src/bootloader.conf` (host) + `/etc/sysconfig.conf` (VFS)
+
+- **Alasan:** `src/sysconfig.conf` di host memuat password broker dan PSK tunnel. Di host
+  Windows, `chmod 0600` tidak berpengaruh, dan berkas ini sempat ikut terkemas ke distro.
+  Sebagian besar isinya baru dipakai setelah root `/` terpasang, jadi bisa dilindungi izin TSIX.
+- **Pembagian:**
+
+  | Berkas | Lokasi | Isi |
+  |---|---|---|
+  | `src/bootloader.conf` | host | `[kernel]` `[logger]` `[scheduler]`: database, rootType, log. Tanpa rahasia. |
+  | `/etc/sysconfig.conf` | VFS, root:root 0600 | `[shell]` `[network]` `[iface.*]` `[tunnel.*]` `[device.*]`, termasuk password broker dan PSK |
+
+- **Boot dua tahap:** `Config.load()` membaca `bootloader.conf`; `Config.loadSystem()` membaca
+  `/etc/sysconfig.conf` tepat setelah root terpasang, sebelum TTY dan interface dibuat. Berkas
+  VFS yang bukan milik root ditolak (kecuali root mode `host`); yang terbaca user lain dikembalikan
+  ke 0600 dengan peringatan.
+- **Migrasi otomatis:** node yang masih punya `src/sysconfig.conf` lama: saat boot pertama bagian
+  sistem disalin ke `/etc/sysconfig.conf`, bagian boot ditulis ke `src/bootloader.conf`, lalu
+  berkas lama diganti `src/sysconfig.conf.migrated` **tanpa baris rahasia**. `Config.load()` sendiri
+  tidak menulis apa pun, jadi skrip dan test tidak pernah mengubah konfigurasi admin.
+- **Installer** menulis kedua berkas; **twrapper** hanya mengemas `bootloader.conf`.
+- **Oleh:** Claude · **Laporan:** kakang
+
+---
+
 ## 2026-09-24
 
 ### `sysconfig.json` → `sysconfig.conf`: konfigurasi node jadi KEY-VALUE (gaya `/etc/fstab.conf`)

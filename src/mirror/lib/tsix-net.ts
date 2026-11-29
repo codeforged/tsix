@@ -74,7 +74,7 @@ function targetsOf(ctx: TsixNetContext, deviceName: string | undefined): Target[
 async function applyCode(ctx: TsixNetContext, targets: Target[], code: string, force: boolean): Promise<string | null> {
     for (const t of targets) {
         const problem = mqtnl2AddressProblem(t.address);
-        if (problem) return `${t.deviceName}: ${problem} (change the hostname in sysconfig.conf)`;
+        if (problem) return `${t.deviceName}: ${problem} (change [shell] defaultHostname and the interface address in /etc/sysconfig.conf)`;
         if (!force) {
             const cur = await loadNetworkCode(ctx.fs, t.deviceName);
             if (cur.status === "ok" && encodeJoinCode(cur.secret) !== code) {
