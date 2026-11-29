@@ -6,6 +6,16 @@
 
 ## 2026-11-29
 
+### Karakter non-ASCII rusak di terminal dan di beberapa source
+
+- **Versi:** kernel dan base-system `0.4.0.20261129.3`.
+- **Terminal:** isi berkas VFS disimpan sebagai byte; `cat`, motd, dan program lain mencetak byte
+  UTF-8 itu apa adanya sehingga `—` tampil sebagai `â` + kontrol tak terlihat (lokal maupun lewat
+  tssh). TTY kini men-decode rangkaian byte UTF-8 valid menjadi karakter, seperti terminal
+  sungguhan (`src/common/Utf8ByteDecoder.ts`); rangkaian yang terpotong antar potongan output disambung.
+- **Source:** `SimpleMQTNLDriverTunnel.ts`, `dome.ts` (mojibake satu lapis, dibalik otomatis) dan
+  `azalea-dashboard.ts` (mojibake bertumpuk, 5 baris diperbaiki manual) — penyebab teks `Ã‚Â·` di Azalea.
+- **Oleh:** Claude · **Laporan:** kakang
 ### Anti-replay di lapisan sesi (SEC-09)
 
 - **Versi:** kernel dan base-system `0.4.0.20261129.2`.

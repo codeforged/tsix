@@ -122,3 +122,12 @@ describe("TTYManager (C3)", () => {
         }
     });
 });
+
+describe("TTY: byte UTF-8 dari berkas VFS tampil sebagai karakter", () => {
+    it("em dash dari `cat` (byte E2 80 94) tampil sebagai — di layar dan output remote", () => {
+        const tty = new TTYManager(1).getTTY(1)!;
+        tty.write(Buffer.from("sysconfig.conf — konfigurasi\n", "utf8").toString("latin1"));
+        expect(tty.render()).toContain("sysconfig.conf — konfigurasi");
+        expect((tty as any).outputBuffer).toContain("—");
+    });
+});

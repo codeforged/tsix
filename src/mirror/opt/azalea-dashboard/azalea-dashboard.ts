@@ -1,5 +1,5 @@
 /**
- * azalea-dashboard.ts ÃÂ¢ÃÂÃÂ Remote Lantana dashboard client berbasis Pistachio.
+ * azalea-dashboard.ts — Remote Lantana dashboard client berbasis Pistachio.
  *
  * Azalea berkomunikasi dengan lantana-dashboard-server lewat NetSocket.
  * Usage: azalea-dashboard
@@ -133,7 +133,7 @@ function parseRemoteItem(value: any): RemoteDashboardItem {
 }
 
 function formatValue(value: ReadingValue | null): string {
-  if (value === null) return "ÃÂ¢ÃÂÃÂ";
+  if (value === null) return "—";
   if (typeof value === "boolean") return value ? "1" : "0";
   return String(value);
 }
@@ -380,7 +380,7 @@ export const main = Program(async () => {
       timer,
     });
     setStatus(
-      `Mengirim command ke ${binding.item.deviceId}ÃÂ¢ÃÂÃÂ¦`,
+      `Mengirim command ke ${binding.item.deviceId}…`,
       "var(--text-dim, #999)",
     );
     try {
@@ -653,7 +653,7 @@ export const main = Program(async () => {
     if (snapshotTimeout) clearTimeout(snapshotTimeout);
     snapshotTimeout = null;
     setStatus(
-      `Terhubung ÃÂÃÂ· ${items.length} widget ÃÂÃÂ· ${dashboardTitle || dashboardId}`,
+      `Terhubung · ${items.length} widget · ${dashboardTitle || dashboardId}`,
       "#4caf50",
     );
 
@@ -716,7 +716,7 @@ export const main = Program(async () => {
         typeof message.title === "string" ? message.title : "Lantana Dashboard";
       titleLabel.text = dashboardTitle;
       refreshButton.enabled = true;
-      setStatus(`Terautentikasi ÃÂÃÂ· ${dashboardTitle}`, "#4caf50");
+      setStatus(`Terautentikasi · ${dashboardTitle}`, "#4caf50");
       void requestSnapshot();
       return;
     }

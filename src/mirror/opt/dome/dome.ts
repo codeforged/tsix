@@ -10,21 +10,21 @@ import { utf8ToVfsBytes, vfsBytesToUtf8 } from "@common/VfsText";
 import { DOME_CONFIG_PATH, loadDomeConfig } from "@tsix/dome/domeConfig";
 
 // Capture REAL Node.js require at module top level (before sandbox locks it)
-// Module._compile wraps code with (exports, require, module, ...) â€”
+// Module._compile wraps code with (exports, require, module, ...) —
 // this 'require' is the REAL one, not the hijacked one.
 const _hostRequire = require;
 
 /**
- * DOME â€” DOM Engine (PixelSpace Display Server)
+ * DOME — DOM Engine (PixelSpace Display Server)
  *
- * "Display Server-nya TSIX" â€” setara X11/Wayland.
+ * "Display Server-nya TSIX" — setara X11/Wayland.
  * Bridge antara Worker TSIX dan Web Browser via PixelSpace Protocol.
  *
  * Tugas:
- * 1. WebSocket Server (port 8080) â€” jembatan ke Browser
- * 2. Window Registry â€” wid â†’ pid â†’ wsClientId
+ * 1. WebSocket Server (port 8080) — jembatan ke Browser
+ * 2. Window Registry — wid → pid → wsClientId
  * 3. Z-Index & Focus Manager
- * 4. Relay: Kernel IPC â†” Browser WebSocket
+ * 4. Relay: Kernel IPC ↔ Browser WebSocket
  */
 
 // ============================================================
@@ -158,7 +158,7 @@ export const main = Program(async (args: string[]) => {
     // ============================================================
     const windows = new Map<string, GuedWindowEntry>();
     const wsClients = new Set<string>();
-    const windowStates = new Map<string, any[]>(); // wid â†’ replay payloads
+    const windowStates = new Map<string, any[]>(); // wid → replay payloads
     let lastThemeColors: Record<string, string> | null = null;
     let nextZIndex = 100;
     // Traffic monitoring — dipisah sumbernya biar observer effect gak ngaco
@@ -586,7 +586,7 @@ export const main = Program(async (args: string[]) => {
       );
     });
 
-    // TERM_OUTPUT relay: worker â†’ DOME â†’ browser (via SEND_MSG, not GUI_REQ)
+    // TERM_OUTPUT relay: worker → DOME → browser (via SEND_MSG, not GUI_REQ)
     (global as any)._tsixLib.onEvent("ipc_message", async (msg: any) => {
       // Sender PID dari kernel (SEND_MSG) — buat attribusi traffic per-app
       currentSrcPid = (msg as any)?.fromPid || 0;
@@ -603,7 +603,7 @@ export const main = Program(async (args: string[]) => {
           data: payload.data,
         });
       }
-      // CM_SET_VALUE relay: Eucalyptus â†’ DOME â†’ browser
+      // CM_SET_VALUE relay: Eucalyptus → DOME → browser
       if (payload?.type === "CM_SET_VALUE") {
         broadcastToAll({
           type: "CM_SET_VALUE",
@@ -1079,7 +1079,7 @@ export const main = Program(async (args: string[]) => {
       await new Promise((r) => setTimeout(r, 10000));
     }
   } catch (e: any) {
-    await std.log(`[dome] CRASH: ${e.message} â€” ${e.stack}`, "dome");
+    await std.log(`[dome] CRASH: ${e.message} — ${e.stack}`, "dome");
     await std.println(`[dome] FATAL: ${e.message}`);
   }
 });

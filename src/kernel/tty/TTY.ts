@@ -1,4 +1,5 @@
 import { Logger } from "../../common/Logger";
+import { Utf8ByteDecoder } from "../../common/Utf8ByteDecoder";
 
 /**
  * TTY (Teletype / Virtual Console)
@@ -42,8 +43,28 @@ export class TTY {
 
     /**
      * write(data): Memproses string masuk (termasuk ANSI codes).
+     *
+     * Byte UTF-8 di dalam string (isi berkas VFS yang dicetak `cat`, motd, dll.)
+     * di-decode dulu menjadi karakter, seperti terminal sungguhan. Rangkaian yang
+     * terpotong di akhir potongan ditahan sebentar menunggu sambungannya.
      */
     public write(data: string) {
+        const text = this.utf8.push(data);
+        if (this.utf8.hasPending && !this.utf8Timer) {
+            this.utf8Timer = setTimeout(() => {
+                this.utf8Timer = null;
+                const rest = this.utf8.flush();
+                if (rest) this.writeDecoded(rest);
+            }, 30);
+            (this.utf8Timer as any).unref?.();
+        }
+        if (text) this.writeDecoded(text);
+    }
+
+    private utf8 = new Utf8ByteDecoder();
+    private utf8Timer: ReturnType<typeof setTimeout> | null = null;
+
+    private writeDecoded(data: string) {
         this.outputBuffer += data; // RECORD OUTPUT
         this.onWrite?.(data);
         for (let i = 0; i < data.length; i++) {

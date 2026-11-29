@@ -14,7 +14,7 @@ import {
 } from "../../common/protocols/TunnelEnvelope";
 
 /**
- * SIMPLE MQTNL DRIVER â€” TUNNEL VARIANT (`/dev/smqtnltun0`)
+ * SIMPLE MQTNL DRIVER — TUNNEL VARIANT (`/dev/smqtnltun0`)
  *
  * Device jaringan yang **menyerupai** `/dev/smqtnl0` dari sudut pandang
  * aplikasi, tetapi paket yang keluar tidak langsung menuju tujuan: paket
@@ -26,16 +26,16 @@ import {
  *   - Aplikasi tidak perlu diubah. Cukup arahkan interface default ke device
  *     ini (`ifconfig smqtnltun0`), semua `sendTo()` otomatis lewat tunnel.
  *   - Balasan bisa diserahkan kembali ke aplikasi dengan **identitas asli**
- *     pengirim (`deliverLocal`) â€” sesuatu yang tidak mungkin dilakukan daemon
+ *     pengirim (`deliverLocal`) — sesuatu yang tidak mungkin dilakukan daemon
  *     biasa karena `send()` selalu menimpa `srcAddress` dengan alamat lokal.
  *   - Fragmentasi, reassembly, enkripsi per-port, loopback, dan statistik
- *     diwarisi dari `SimpleMQTNLDriver` â€” tidak ada yang ditulis ulang.
+ *     diwarisi dari `SimpleMQTNLDriver` — tidak ada yang ditulis ulang.
  *
  * MODEL ROUTING (default route, mirip `ssh -D` / subnet router, BUKAN WARP):
  *
- *   1. tujuan == alamat lokal / node di proses ini â†’ loopback (tanpa tunnel)
- *   2. tujuan ada di `exclude`                     â†’ langsung ke broker lokal
- *   3. selain itu (termasuk "*" broadcast)         â†’ lewat tunnel
+ *   1. tujuan == alamat lokal / node di proses ini → loopback (tanpa tunnel)
+ *   2. tujuan ada di `exclude`                     → langsung ke broker lokal
+ *   3. selain itu (termasuk "*" broadcast)         → lewat tunnel
  *
  * Jadi relay TIDAK perlu daftar node: alamat tujuan dibawa di amplop, dan
  * broker tujuan yang melakukan routing (MQTT = topic per alamat). Node baru di
@@ -58,7 +58,7 @@ const HS_RETRY_MS = 2000;
 export interface TunnelIfaceSpec {
   /** Nama device, mis. "smqtnltun0". */
   deviceName: string;
-  /** Broker yang dipakai (broker LOKAL â€” keluar lewat forwarder). */
+  /** Broker yang dipakai (broker LOKAL — keluar lewat forwarder). */
   broker: string;
   /** Alamat node untuk device ini (harus UNIK dalam satu proses). */
   address: string;
@@ -69,7 +69,7 @@ export interface TunnelIfaceSpec {
   /** PSK ChaCha20-Poly1305 (hex 64 karakter). Kosong = handshake RSA (disarankan). */
   psk?: string;
   /**
-   * Aktifkan handshake RSA â†’ ChaCha20 otomatis (default: aktif bila `psk` kosong).
+   * Aktifkan handshake RSA → ChaCha20 otomatis (default: aktif bila `psk` kosong).
    * Dengan ini TIDAK perlu menulis secret yang sama di kedua sisi; cukup
    * percayai fingerprint relay (lihat `trustedFingerprint`).
    */
@@ -79,7 +79,7 @@ export interface TunnelIfaceSpec {
    *
    * Kenapa terpisah: driver MQTNL hanya menyimpan SATU session key per port,
    * sedangkan relay harus melayani banyak klien sekaligus. Port kontrol tanpa
-   * kunci â†’ frame handshake lewat plaintext (isinya memang sudah aman: public
+   * kunci → frame handshake lewat plaintext (isinya memang sudah aman: public
    * key + kunci sesi terenkripsi RSA), sementara port data memakai kunci sesi
    * bersama yang dibagikan relay.
    */
@@ -96,7 +96,7 @@ export interface TunnelIfaceSpec {
   agent?: string;
   /** Alamat yang TIDAK lewat tunnel (mis. node lain di broker lokal). */
   exclude?: string[];
-  /** Batas hop amplop â€” anti-loop. Default 3. */
+  /** Batas hop amplop — anti-loop. Default 3. */
   maxHops?: number;
 }
 
@@ -120,7 +120,7 @@ interface TunnelStats {
 }
 
 /**
- * toPayloadBuffer(): Normalisasi payload userland â†’ Buffer untuk amplop.
+ * toPayloadBuffer(): Normalisasi payload userland → Buffer untuk amplop.
  *
  * Sengaja menerima bentuk "aneh" yang biasa muncul di userland TSIX
  * (Buffer terdekomposisi jadi POJO saat melewati IPC, Uint8Array, objek biasa)
@@ -144,7 +144,7 @@ function toPayloadBuffer(data: any): Buffer {
   return Buffer.from(String(data), "utf8");
 }
 
-/** parsePeer(): "node" / "node:port" â†’ { address, port }. */
+/** parsePeer(): "node" / "node:port" → { address, port }. */
 export function parseTunnelPeer(
   peer: string,
   fallbackPort: number = DEFAULT_TUNNEL_PORT,
@@ -229,9 +229,9 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     }
 
     // Tentukan mode keamanan:
-    //   psk        â†’ kunci statis (tahan restart relay, tanpa handshake)
-    //   handshake  â†’ RSA + ChaCha (DEFAULT; tidak perlu secret di dua sisi)
-    //   plain      â†’ hanya bila diminta eksplisit (handshake: false)
+    //   psk        → kunci statis (tahan restart relay, tanpa handshake)
+    //   handshake  → RSA + ChaCha (DEFAULT; tidak perlu secret di dua sisi)
+    //   plain      → hanya bila diminta eksplisit (handshake: false)
     if (this.psk) {
       this.secMode = "psk";
     } else if (spec.handshake === false) {
@@ -265,7 +265,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
       this.ready = true;
     }
 
-    // Handler amplop masuk. `registerHandler` milik base class â†’ otomatis
+    // Handler amplop masuk. `registerHandler` milik base class → otomatis
     // memakai jalur RX yang sudah menangani fragmentasi + dekripsi.
     this.registerHandler(this.tunnelPort, (pkt: any) =>
       this.handleEnvelopePacket(pkt),
@@ -288,7 +288,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
           : "PLAIN";
 
     this.logger.info(
-      `[TUNNEL] ${spec.deviceName} (${spec.address}) â†’ relay ${this.peerAddress}:${this.tunnelPort}` +
+      `[TUNNEL] ${spec.deviceName} (${spec.address}) → relay ${this.peerAddress}:${this.tunnelPort}` +
         ` [${modeLabel}]${this.excluded.size ? ` exclude=[${[...this.excluded].join(", ")}]` : ""}`,
     );
   }
@@ -328,7 +328,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
 
     if (this.secMode === "plain") {
       this.logger.warn(
-        `[TUNNEL] ${this.name} berjalan TANPA enkripsi (handshake: false) â€” amplop dikirim plain`,
+        `[TUNNEL] ${this.name} berjalan TANPA enkripsi (handshake: false) — amplop dikirim plain`,
       );
       return;
     }
@@ -345,7 +345,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
 
     if (this.rekeySec > 0) {
       this.rekeyTimer = setInterval(() => {
-        this.logger.info(`[TUNNEL] rekey tiap ${this.rekeySec}s â€” handshake ulang`);
+        this.logger.info(`[TUNNEL] rekey tiap ${this.rekeySec}s — handshake ulang`);
         this.beginHandshake("rekey");
       }, this.rekeySec * 1000);
     }
@@ -383,27 +383,27 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
   ): Promise<boolean> {
     const dst = address === "localhost" ? this.localAddress : address;
 
-    // 0. Pengiriman amplop internal (peer relay) â€” jangan dibungkus lagi.
+    // 0. Pengiriman amplop internal (peer relay) — jangan dibungkus lagi.
     if (dst === this.peerAddress && port === this.tunnelPort) {
       return super.send(address, port, data, flag, srcPort);
     }
 
     // 1. Tujuan lokal (node ini atau interface lain di proses yang sama).
     //    Base class yang menangani loopback; srcAddress akan berisi alamat
-    //    device ini (bukan alamat node asli) â€” konsekuensi tak terhindarkan
+    //    device ini (bukan alamat node asli) — konsekuensi tak terhindarkan
     //    dari satu proses memuat beberapa interface.
     if (SimpleMQTNLDriver.findLocal(dst)) {
       this.tunnelStats.loopback++;
       return super.send(address, port, data, flag, srcPort);
     }
 
-    // 2. Alamat yang dikecualikan â†’ langsung ke broker lokal.
+    // 2. Alamat yang dikecualikan → langsung ke broker lokal.
     if (this.isExcluded(dst)) {
       this.tunnelStats.direct++;
       return super.send(address, port, data, flag, srcPort);
     }
 
-    // 3. Default route â†’ tunnel.
+    // 3. Default route → tunnel.
     const frame: TunnelFrame = {
       version: TUNNEL_VERSION,
       kind: TunnelKind.DATA,
@@ -436,7 +436,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
         this.pending.shift();
         this.tunnelStats.dropped++;
         this.logger.warn(
-          `[TUNNEL] antrian handshake penuh (${MAX_PENDING}) â€” amplop terlama dibuang`,
+          `[TUNNEL] antrian handshake penuh (${MAX_PENDING}) — amplop terlama dibuang`,
         );
       }
       this.pending.push(envelope);
@@ -467,7 +467,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
   }
 
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
-  // HANDSHAKE RSA â†’ ChaCha20 (pola sama dengan RsaChaSocket/tsshd)
+  // HANDSHAKE RSA → ChaCha20 (pola sama dengan RsaChaSocket/tsshd)
   // â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€â”€
 
   /** Jadwalkan percobaan handshake setelah `delayMs`. */
@@ -487,7 +487,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
    *
    * Sebelum mengirim, kunci sesi lama DILEPAS (`clearSessionKey`). Alasannya:
    * port kontrol di relay tidak punya kunci, jadi frame handshake harus
-   * plaintext â€” dan kalau relay sempat restart (kunci sesinya berubah), klien
+   * plaintext — dan kalau relay sempat restart (kunci sesinya berubah), klien
    * yang masih memakai kunci lama tidak akan pernah bisa membaca balasan.
    * Amplop data yang menunggu ditahan di antrian sampai handshake selesai.
    */
@@ -496,7 +496,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     if (this.hsAttempts >= MAX_HS_ATTEMPTS && !this.ready) {
       this.tunnelStats.hsFail++;
       this.logger.error(
-        `[TUNNEL] handshake gagal setelah ${MAX_HS_ATTEMPTS} percobaan â€” ` +
+        `[TUNNEL] handshake gagal setelah ${MAX_HS_ATTEMPTS} percobaan — ` +
           `periksa 'peer'/'controlPort' dan apakah vpns berjalan`,
       );
       return;
@@ -510,10 +510,10 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     this.tunnelStats.hsRequests++;
     if (reason !== "rekey") {
       this.logger.info(
-        `[TUNNEL] handshake #${this.hsAttempts} â†’ ${this.peerAddress}:${this.controlPort} (${reason})`,
+        `[TUNNEL] handshake #${this.hsAttempts} → ${this.peerAddress}:${this.controlPort} (${reason})`,
       );
     } else {
-      this.logger.info(`[TUNNEL] handshake ulang (rekey) â†’ ${this.peerAddress}:${this.controlPort}`);
+      this.logger.info(`[TUNNEL] handshake ulang (rekey) → ${this.peerAddress}:${this.controlPort}`);
     }
 
     void this.sendControl(TunnelKind.HS_REQ, Buffer.alloc(0)).catch((e) => {
@@ -530,7 +530,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
    * sendControl(): kirim frame handshake ke PORT KONTROL relay.
    *
    * Port kontrol tidak punya kunci sesi di kedua sisi, jadi frame ini selalu
-   * plaintext â€” aman karena isinya public key, nonce, tanda tangan, dan kunci
+   * plaintext — aman karena isinya public key, nonce, tanda tangan, dan kunci
    * sesi yang sudah dibungkus RSA-OAEP.
    */
   private async sendControl(kind: TunnelKind, payload: Buffer): Promise<boolean> {
@@ -560,7 +560,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
    *
    * Klien memverifikasi fingerprint (relay tidak bisa memalsukan), lalu
    * membuktikan possession kunci dengan menandatangani nonce memakai keypair
-   * RSA sementara miliknya. Kunci sesi TIDAK dibuat di sini â€” relay yang
+   * RSA sementara miliknya. Kunci sesi TIDAK dibuat di sini — relay yang
    * membangkitkannya (satu kunci untuk semua klien, karena driver hanya
    * menyimpan satu kunci per port) lalu mengirimkannya terbungkus RSA.
    */
@@ -596,7 +596,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
       this.relayFingerprint = fingerprint;
       const note = this.trustedFingerprint
         ? "sesuai konfigurasi"
-        : "BARU â€” catat & pasang sebagai trustedFingerprint untuk mencegah MITM";
+        : "BARU — catat & pasang sebagai trustedFingerprint untuk mencegah MITM";
       this.logger.info(`[TUNNEL] fingerprint relay: ${fingerprint} (${note})`);
     }
 
@@ -644,10 +644,10 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
 
     if (firstTime) {
       this.logger.info(
-        `[TUNNEL] jalur aman SIAP (agent=${this.agentName}) â€” ${this.pending.length} amplop tertahan dilepas`,
+        `[TUNNEL] jalur aman SIAP (agent=${this.agentName}) — ${this.pending.length} amplop tertahan dilepas`,
       );
     } else {
-      this.logger.info(`[TUNNEL] handshake ulang selesai â€” kunci sesi diperbarui`);
+      this.logger.info(`[TUNNEL] handshake ulang selesai — kunci sesi diperbarui`);
     }
 
     const queued = this.pending.splice(0, this.pending.length);
@@ -708,7 +708,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
         return;
 
       case TunnelKind.HS_RESET:
-        // Relay kehilangan sesi (mis. restart) â€” mulai ulang handshake.
+        // Relay kehilangan sesi (mis. restart) — mulai ulang handshake.
         this.logger.warn(`[TUNNEL] relay meminta handshake ulang (HS_RESET)`);
         this.ready = false;
         this.hsAttempts = 0;
@@ -716,7 +716,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
         return;
 
       default:
-        // HS_REQ/HS_KEY hanya untuk sisi relay â€” diabaikan di device klien.
+        // HS_REQ/HS_KEY hanya untuk sisi relay — diabaikan di device klien.
         return;
     }
   }
@@ -738,7 +738,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
       return;
     }
 
-    // â”€â”€ Frame kontrol (handshake) â€” bukan data aplikasi â”€â”€
+    // â”€â”€ Frame kontrol (handshake) — bukan data aplikasi â”€â”€
     if (isTunnelControl(frame.kind)) {
       this.handleControlFrame(frame).catch((e) =>
         this.failHandshake(`pemrosesan kontrol gagal: ${e?.message ?? e}`),
@@ -757,7 +757,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     if (frame.hops > this.maxHops) {
       this.tunnelStats.droppedHops++;
       this.logger.warn(
-        `[TUNNEL] hops ${frame.hops} > ${this.maxHops} â€” dibuang (anti-loop)`,
+        `[TUNNEL] hops ${frame.hops} > ${this.maxHops} — dibuang (anti-loop)`,
       );
       return;
     }
@@ -766,7 +766,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
       this.tunnelStats.nack++;
       const note = frame.payload.toString("utf8");
       this.logger.warn(
-        `[TUNNEL] NACK untuk ${frame.dstAddress}:${frame.dstPort}${note ? ` â€” ${note}` : ""}`,
+        `[TUNNEL] NACK untuk ${frame.dstAddress}:${frame.dstPort}${note ? ` — ${note}` : ""}`,
       );
       return;
     }
