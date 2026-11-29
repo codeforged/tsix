@@ -9,6 +9,7 @@ import {
     saveNetworkCode,
 } from "@common/mqtnl2/NetworkCodeFile";
 import { decodeJoinCode, deriveNetwork, encodeJoinCode, generateNetworkSecret } from "@common/mqtnl2/Mqtnl2Keys";
+import { encodeQr, qrToTerminal } from "@common/QrCode";
 
 /**
  * tsix-net — kelola keanggotaan jaringan MQTNL2 node ini (SEC-21c).
@@ -43,7 +44,8 @@ network layer). The join code is stored in ${MQTNL2_DIR}/<iface>.code
   tsix-net                     Show status (default)
   tsix-net create [iface]      Create a NEW network and join it
   tsix-net join <code> [iface] Join an existing network (code from 'show' on another node)
-  tsix-net show [iface]        Print the join code (share it like a password)
+  tsix-net show [iface] [--qr] Print the join code (share it like a password);
+                               --qr also draws it as a QR code for the app
   tsix-net rotate [iface]      Replace the code with a new one
   tsix-net leave [iface]       Leave the network (interface back to MQTNL 1.x)
 
@@ -195,7 +197,9 @@ export async function runTsixNet(args: string[], ctx: TsixNetContext): Promise<n
                         await out(`${name}: ✗ ${file.reason}\n`);
                         continue;
                     }
-                    await out(`${name}: network ${deriveNetwork(file.secret).networkIdText}\n  Join code: ${encodeJoinCode(file.secret)}\n`);
+                    const code = encodeJoinCode(file.secret);
+                    await out(`${name}: network ${deriveNetwork(file.secret).networkIdText}\n  Join code: ${code}\n`);
+                    if (args.includes("--qr")) await out("\n" + qrToTerminal(encodeQr(code)) + "\n");
                     shown++;
                 }
                 if (shown === 0) await out("No MQTNL2 network configured (create one: sudo tsix-net create).\n");

@@ -6,6 +6,15 @@
 
 ## 2026-11-29
 
+### QR untuk kode jaringan dan kode dashboard
+
+- **Versi:** kernel dan base-system `0.4.0.20261129.4`; emerald `1.0.1`; lantana `1.1.1`.
+- **Perubahan:** encoder QR tanpa dependensi (`src/common/QrCode.ts`, byte mode, versi 1-10).
+  `sudo tsix-net show --qr` menggambar QR kode jaringan di terminal; `lantana-ctl dashboard
+  key-issue|key-rotate|code … --qr` dan dialog Lantana CP menampilkan QR kode dashboard (PIN tidak
+  ikut). `alert()` Emerald menerima opsi `images` (SVG). App Android memindai keduanya dari form
+  login dan memverifikasi checksum sebelum mengisi kolom.
+- **Oleh:** Claude · **Laporan:** kakang
 ### Karakter non-ASCII rusak di terminal dan di beberapa source
 
 - **Versi:** kernel dan base-system `0.4.0.20261129.3`.

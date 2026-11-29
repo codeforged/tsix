@@ -56,3 +56,33 @@ describe("ConnectedDataGrid", () => {
     expect(appliedSnapshots[appliedSnapshots.length - 1]).toEqual(["2"]);
   });
 });
+
+describe("Window.alert images (QR kode dashboard)", () => {
+  it("SVG dirender sebagai <img> data URI di bawah pesan; caption di-escape", async () => {
+    const { Window } = await import("./emerald");
+    let mounted: any = null;
+    let clickHandler: (() => Promise<void>) | null = null;
+    const fake = {
+      mount: vi.fn(async (node: any) => {
+        mounted = node;
+      }),
+      onClick: vi.fn((_id: string, handler: () => Promise<void>) => {
+        clickHandler = handler;
+      }),
+      unmount: vi.fn(async () => {}),
+      flush: vi.fn(async () => {}),
+    };
+    const svg = '<svg xmlns="http://www.w3.org/2000/svg"><path d="M0,0h1v1h-1z"/></svg>';
+    const done = (Window.prototype.alert as any).call(fake, "Dashboard", "kode", {
+      images: [{ svg, caption: "<b>pindai</b>" }],
+    });
+    await Promise.resolve();
+    const box = mounted.children[0];
+    const html: string = box.children.find((c: any) => typeof c.props?.innerHTML === "string").props.innerHTML;
+    expect(html).toContain(`src="data:image/svg+xml,${encodeURIComponent(svg)}"`);
+    expect(html).toContain("&#60;b&#62;pindai&#60;/b&#62;");
+    expect(html).not.toContain("<b>");
+    await clickHandler!();
+    await done;
+  });
+});

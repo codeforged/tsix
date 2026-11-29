@@ -34,6 +34,7 @@ import { LANTANA_ADMIN_GROUP, isLantanaAdmin } from "@tsix/lantana/lantana-admin
 import { loadState, saveState } from "@tsix/lantana/lantana-store";
 import { loadOrCreateDashboardKey, loadOrCreateServerKey } from "@tsix/lantana/lantana-keys";
 import { encodeDashboardCode } from "@tsix/lantana/lantana-dashboard-v2";
+import { encodeQr, qrToTerminal } from "@common/QrCode";
 import {
     AccountRecord,
     LANTANA_UUID,
@@ -51,7 +52,8 @@ const TAG = "lantana-ctl";
 
 export const main = Program(async (args: string[]) => {
     const jsonMode = args.includes("--json");
-    const commandArgs = args.filter((arg) => arg !== "--json");
+    const qrMode = args.includes("--qr");
+    const commandArgs = args.filter((arg) => arg !== "--json" && arg !== "--qr");
     const [scope, action, ...rest] = commandArgs;
     let jsonData: unknown = null;
     let jsonError: string | null = null;
@@ -237,6 +239,7 @@ export const main = Program(async (args: string[]) => {
                 await print(`  ${issued.accessKey}\n`);
                 await print("  Kode dashboard (bukan rahasia; berikan bersama kode jaringan):\n");
                 await print(`  ${dashboardCode}\n`);
+                if (qrMode) await print("\n" + qrToTerminal(encodeQr(dashboardCode)) + "\n");
                 return;
             }
 
@@ -248,6 +251,7 @@ export const main = Program(async (args: string[]) => {
                 const dashboardCode = await dashboardCodeFor(dashboard.dashboardId, flag(rest, "--host"));
                 jsonData = { accountId: id, dashboardId: dashboard.dashboardId, dashboardCode };
                 await print(`${dashboardCode}\n`);
+                if (qrMode) await print("\n" + qrToTerminal(encodeQr(dashboardCode)) + "\n");
                 return;
             }
 
@@ -762,7 +766,7 @@ function usage(): string {
         "  dashboard key-issue <accountId> [--title T]",
         "  dashboard key-rotate <accountId> <dashboardId>",
         "  dashboard key-revoke <accountId> <dashboardId>",
-        "  dashboard code <accountId> <dashboardId> [--host H]  kode dashboard untuk client",
+        "  dashboard code <accountId> <dashboardId> [--host H] [--qr]  kode dashboard untuk client",
         "  dashboard show <accountId> [dashboardId]",
         "  dashboard update <accountId> <dashboardId> --title T",
         "  dashboard delete <accountId> <dashboardId>",
@@ -780,6 +784,7 @@ function usage(): string {
         "  scheme remove <accountId> <schemeId>",
         "",
         "Tambahkan --json untuk output JSON terstruktur (envelope versi 1).",
+        "Tambahkan --qr (dashboard key-issue/key-rotate/code) untuk menggambar kode dashboard sebagai QR.",
         "",
     ].join("\n");
 }

@@ -59,6 +59,12 @@ import {
     type MonitorReading,
 } from "@tsix/lantana/monitor-view";
 import { runLantanaCtl } from "@tsix/lantana/lantana-ctl-client";
+import { encodeQr, qrToSvg } from "@common/QrCode";
+
+/** QR kode dashboard untuk dipindai app (kode bukan rahasia; PIN tidak ikut). */
+function dashboardCodeQr(code: string): { svg: string; caption: string } {
+    return { svg: qrToSvg(encodeQr(code), { scale: 5 }), caption: "Pindai dengan app dashboard (kode dashboard saja, tanpa PIN)" };
+}
 
 export const appMode = "gui";
 
@@ -1685,7 +1691,7 @@ export const main = Program(async () => {
                 form,
                 "Dashboard dibuat",
                 `Dashboard ID: ${result.dashboardId}\nSampaikan PIN 6 digit ini ke pengguna dashboard (hanya tampil sekali):\n${result.dashboardAccessKey}\n\nKode dashboard (bukan rahasia; berikan bersama kode jaringan):\n${result.dashboardCode}`,
-                { width: "auto" },
+                { width: "auto", images: [dashboardCodeQr(result.dashboardCode)] },
             );
             return `dash:${draft.accountId}:${result.dashboardId}`;
         }
@@ -1902,7 +1908,7 @@ export const main = Program(async () => {
                     ? "PIN dashboard dirotasi"
                     : "PIN dashboard diterbitkan",
                 `Dashboard ID: ${entry.dashboard?.dashboardId ?? "-"}\nSampaikan PIN 6 digit ini ke pengguna dashboard; setelah dialog ditutup PIN tidak dapat dibaca lagi:\n${result.dashboardAccessKey}\n\nKode dashboard (bukan rahasia; berikan bersama kode jaringan):\n${result.dashboardCode}`,
-                { width: "auto" },
+                { width: "auto", images: [dashboardCodeQr(result.dashboardCode)] },
             );
         }
         const version = selectionVersion;

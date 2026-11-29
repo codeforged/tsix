@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.4.0.20261129.3",
+            "version": "0.4.0.20261129.4",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -222,6 +222,11 @@
                     "src": "/lib/common/PathResolver.ts",
                     "dst": "/lib/common/PathResolver.ts",
                     "hostDst": "src/common/PathResolver.ts"
+                },
+                {
+                    "src": "/lib/common/QrCode.ts",
+                    "dst": "/lib/common/QrCode.ts",
+                    "hostDst": "src/common/QrCode.ts"
                 },
                 {
                     "src": "/lib/common/protocols/IMQTNLProtocol.ts",
@@ -1068,7 +1073,7 @@
         },
         {
             "name": "emerald",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Emerald UI toolkit: widget deklaratif, layout, DataGrid dan Tabulator untuk aplikasi DOME.",
             "author": "TSIX",
             "needReboot": false,
@@ -1225,7 +1230,7 @@
         },
         {
             "name": "lantana",
-            "version": "1.1.0",
+            "version": "1.1.1",
             "description": "Lantana IoT stack: core, device bank, ingest, dashboard server, control panel dan konfigurasi /etc/lantana.",
             "author": "TSIX",
             "needReboot": false,

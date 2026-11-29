@@ -102,6 +102,22 @@ describe("tsix-net (SEC-21c): kelola kode jaringan MQTNL2 di /etc/mqtnl2", () =>
         expect(t.text()).toContain(NETID);
     });
 
+    it("show --qr: QR berisi kode bergabung persis (untuk dipindai app)", async () => {
+        const t = setup();
+        await t.run("join", CODE);
+        t.out.length = 0;
+        expect(await t.run("show", "--qr")).toBe(0);
+        const s = t.text();
+        expect(s).toContain(CODE);
+        expect(s).toMatch(/[▀▄█]/);
+        const { encodeQr, qrToTerminal } = await import("@common/QrCode");
+        expect(s).toContain(qrToTerminal(encodeQr(CODE)));
+        // Tanpa --qr tidak ada QR.
+        t.out.length = 0;
+        await t.run("show");
+        expect(t.text()).not.toMatch(/[▀▄█]/);
+    });
+
     it("status: berkas vs yang sedang berjalan (perlu reboot), berkas rusak terlihat", async () => {
         const t = setup([
             { deviceName: "smqtnl0", address: "kebun", networkId: NETID },

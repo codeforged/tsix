@@ -69,7 +69,10 @@ tsixnet2-<base32(networkSecret || SHA-256(networkSecret)[0:4])>
 ```
 
 Empat byte terakhir = checksum untuk menangkap salah ketik. App menerima bentuk yang
-sama lewat QR. Kode bergabung disimpan:
+sama lewat QR: `sudo tsix-net show --qr` menggambar QR berisi teks kode persis ini
+(byte mode, `src/common/QrCode.ts`), dan app memverifikasi checksum sebelum mengisi
+kolom. QR kode jaringan setara password: tampilkan hanya di layar yang tidak terlihat
+orang lain, jangan difoto atau dicetak. Kode bergabung disimpan:
 
 - **Node**: di VFS, `/etc/mqtnl2/<iface>.code` (root:root 0600, direktori 0700). Root
   dipasang sebelum interface dibuat, jadi kernel membacanya saat boot. Izin TSIX yang
@@ -250,7 +253,8 @@ Format wire **tidak berubah ukurannya**: `IV (12) || tag (16) || ciphertext`. Ya
 
 Paket konfigurasi client berisi kode jaringan dan **kode dashboard**, ditambah PIN yang
 diberikan terpisah. Kode dashboard diterbitkan `lantana-ctl dashboard key-issue|key-rotate|code`
-atau Lantana CP, dan bukan rahasia:
+atau Lantana CP, dan bukan rahasia. QR-nya ditampilkan di dialog Lantana CP dan oleh
+`lantana-ctl dashboard … --qr`; QR hanya memuat kode dashboard, PIN tidak pernah masuk QR:
 
 ```
 ldash2:<alamat server>:<dashboardId>:<base32(SHA-256(kunci publik X25519 server))>:<checksum 8>

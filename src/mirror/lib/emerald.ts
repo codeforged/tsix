@@ -3641,6 +3641,10 @@ function splitTitleIcon(
   return { icon, title: rest || "App" };
 }
 
+function escapeAlertHtml(text: string): string {
+  return text.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
+}
+
 export interface TAlertOptions {
   /**
    * Lebar kotak dialog.
@@ -3651,6 +3655,11 @@ export interface TAlertOptions {
   width?: number | string;
   /** Batas lebar maksimum; default `min(560px, 90vw)` (atau `90vw` saat auto). */
   maxWidth?: number | string;
+  /**
+   * Gambar SVG di bawah pesan (mis. QR kode dashboard). SVG harus buatan
+   * program sendiri, bukan masukan pengguna: dirender sebagai <img> data URI.
+   */
+  images?: Array<{ svg: string; caption?: string }>;
 }
 
 export class Window {
@@ -4505,6 +4514,20 @@ export class Window {
               wordBreak: "break-word",
             },
           }),
+          ...(options.images ?? []).map((image, index) => ({
+            id: `${overlayId}_img${index}`,
+            tag: "div",
+            props: {
+              // Hanya SVG buatan program (QR); caption di-escape.
+              innerHTML:
+                `<img src="${"data:image/svg+xml," + encodeURIComponent(image.svg)}" alt="" style="display:block;margin:0 auto;max-width:100%;background:#fff;border-radius:6px;"/>` +
+                (image.caption
+                  ? `<div style="font-size:12px;color:var(--text-dim,#ccc);margin-top:6px;">${escapeAlertHtml(image.caption)}</div>`
+                  : ""),
+              style: { marginBottom: "20px" },
+            },
+            children: [],
+          }) as IDOMNode),
           button({
             id: btnId,
             text: "OK",
