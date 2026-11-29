@@ -56,6 +56,15 @@ describe("installer: bootloader.conf (host) + /etc/sysconfig.conf (VFS) — SEC-
         expect(config.network.interfaces[0].password).toBe("rahasia-broker");
     });
 
+    it("sysconfig.json usang diabaikan bila bootloader.conf sudah ada (sama dengan kernel)", () => {
+        const old = legacy();
+        old.shell.defaultHostname = "dari-json";
+        fs.writeFileSync(path.join(dir, "sysconfig.json"), JSON.stringify(old));
+        expect(readInstallerConfig(dir, createDefaultSysConfig()).config.shell.defaultHostname).toBe("dari-json");
+        writeBootloader(path.join(dir, "bootloader.conf"), legacy());
+        expect(readInstallerConfig(dir, createDefaultSysConfig()).config.shell.defaultHostname).not.toBe("dari-json");
+    });
+
     it("retireLegacyHostConfig: sysconfig.conf → .migrated tanpa rahasia; tidak ada → no-op", () => {
         expect(retireLegacyHostConfig(dir)).toBeNull();
         fs.writeFileSync(path.join(dir, "sysconfig.conf"), formatSysConfigIni(legacy()));

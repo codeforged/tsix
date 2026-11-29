@@ -41,7 +41,8 @@ export function readInstallerConfig(srcDir: string, defaults: SysConfig): { conf
     if (fs.existsSync(legacyConf)) {
         cfg = parse(fs.readFileSync(legacyConf, "utf8"), "src/sysconfig.conf");
         notes.push("src/sysconfig.conf (old format) found — its values are used as defaults and it will be retired");
-    } else if (fs.existsSync(legacyJson)) {
+    } else if (fs.existsSync(legacyJson) && !fs.existsSync(path.join(srcDir, Config.FILE))) {
+        // Sama dengan kernel: sysconfig.json hanya dipakai bila belum ada bootloader.conf.
         try {
             cfg = parse(formatSysConfigIni(JSON.parse(fs.readFileSync(legacyJson, "utf8"))), "src/sysconfig.json");
         } catch (e: any) {
