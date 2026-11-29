@@ -1,0 +1,20 @@
+{
+  "note": "SEC-04 dashboard v2. Semua biner dalam hex.",
+  "serverPrivateKey": "7070707070707070707070707070707070707070707070707070707070707071",
+  "serverPublicKey": "4861bcf2a338e1b477b75cccddfece2cd4f162dd2c1c50643c3f5a2a278eb609",
+  "serverFingerprint": "a54111a65ab79fcbbf327c95827dab712a0273db74134424ca3fe82d49e73b1f",
+  "dashboardCode": "ldash2:wintsix:177164012:uvardjs2w6p4xpzspskye7nloevae463oqjuijgkh7uc2sphhmpq:luqwk2az",
+  "host": "wintsix",
+  "dashboardId": 177164012,
+  "ephemeralPrivateKey": "e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e0e1",
+  "ephemeralPublicKey": "1dea3eb2dcddd22c393485c0b289b3ef3104576279dc817e48ff7e691cd47c7a",
+  "clientNonce": "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa",
+  "serverNonce": "bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb",
+  "pin": "483920",
+  "pinHash": "071f97a1ab45c19616fa06540dfede556067f0c92246580e6a01cff457635f2d",
+  "auth": {
+    "ephemeralKey": "1dea3eb2dcddd22c393485c0b289b3ef3104576279dc817e48ff7e691cd47c7a",
+    "sealed": "edade564d1e6fa493d515ea8bb208cff3839df6928f3c9d18c191dc279a93a66e3ceff56299c7dcf2156e09f79280c5f7142a3cca39cb4d87f1d253bc3fc31d9298815452aca0e4538bb1047886e66b953660f2cf8bea4fa47cd6a2d6a87"
+  },
+  "sessionKey": "975f18134a40b4b50f68d8a7e18f4e6db96dfb936d68cccc88be8d2155d3ea1b"
+}
