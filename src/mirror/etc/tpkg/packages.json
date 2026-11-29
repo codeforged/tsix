@@ -1118,7 +1118,7 @@
         },
         {
             "name": "pistachio",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Pistachio: toolkit kontrol native (TPanel, TForm, grid, dialog, treeview) dengan event loop sendiri di atas Emerald.",
             "author": "TSIX",
             "needReboot": false,
@@ -1220,7 +1220,7 @@
         },
         {
             "name": "lantana",
-            "version": "1.0.3",
+            "version": "1.0.4",
             "description": "Lantana IoT stack: core, device bank, ingest, dashboard server, control panel dan konfigurasi /etc/lantana.",
             "author": "TSIX",
             "needReboot": false,

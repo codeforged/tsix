@@ -494,6 +494,24 @@ export interface TComboBoxOptions extends TOptions {
 
 const COMBOBOX_PROPS = defineProps<TComboBoxOptions>()(["items", "selectedIndex"]);
 
+/**
+ * Render ulang isi kontrol, diantrekan per kontrol. Host mengganti isi secara
+ * async (hapus → tambah), jadi dua `setItems()` yang saling menyusup akan
+ * menggandakan opsi. Tidak ada render berjalan → mulai seketika; ada → antre.
+ */
+const renderQueues = new WeakMap<object, Promise<void>>();
+function serializeRender(owner: object, render: () => Promise<void>): Promise<void> {
+  const pending = renderQueues.get(owner);
+  const run = pending ? pending.then(render) : render();
+  const tracked: Promise<void> = run
+    .catch(() => undefined)
+    .then(() => {
+      if (renderQueues.get(owner) === tracked) renderQueues.delete(owner);
+    });
+  renderQueues.set(owner, tracked);
+  return run;
+}
+
 export class TComboBox extends TComponent {
   public onChange: ((index: number, item: string) => void) | null = null;
   private _items: string[] = [];
@@ -545,7 +563,11 @@ export class TComboBox extends TComponent {
     this.push({ value: String(this._selectedIndex) });
     const host = this.host;
     if (!host?.setContent) return;
-    await host.setContent(this.id, ...this.build().children);
+    // Bangun opsi saat giliran tiba (daftar & pilihan TERBARU), bukan saat dipanggil.
+    await serializeRender(this, async () => {
+      await host.setContent!(this.id, ...this.build().children);
+      this.push({ value: String(this._selectedIndex) });
+    });
   }
 
   bindEventHandler(host: TScreenPort): void {
@@ -638,10 +660,13 @@ export class TListBox extends TComponent {
     const next = [...items];
     this._selectedIndex = nextSelection(this._items, this._selectedIndex, next, "none");
     this._items = next;
-    if (!this.host?.setContent) return;
+    const host = this.host;
+    if (!host?.setContent) return;
 
-    await this.host.setContent(this.id, ...this.build().children);
-    this.bindRows();
+    await serializeRender(this, async () => {
+      await host.setContent!(this.id, ...this.build().children);
+      this.bindRows();
+    });
   }
 
   bindEventHandler(host: TScreenPort): void {

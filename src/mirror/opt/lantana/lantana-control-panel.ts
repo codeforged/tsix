@@ -637,9 +637,11 @@ export const main = Program(async () => {
         labels: string[],
         selectedIndex: number,
     ): void {
-        combo.items = labels;
-        combo.selectedIndex = labels.length ? Math.max(0, selectedIndex) : -1;
+        // Satu render saja: setter `items` sudah memanggil setItems() sendiri, jadi
+        // memakai keduanya membuat setiap opsi tampil dua kali.
         void combo.setItems(labels);
+        // Pilihan langsung terbaca; render memasang nilainya setelah opsi diganti.
+        combo.selectedIndex = labels.length ? Math.max(0, selectedIndex) : -1;
     }
 
     /**

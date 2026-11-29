@@ -401,6 +401,44 @@ describe("TComboBox", () => {
     combo.dispose();
   });
 
+  it("setItems() beruntun tidak menggandakan opsi (render diserialkan)", async () => {
+    // Host sungguhan: hapus isi, lalu (setelah jeda async) tambah anak.
+    // Dua render yang saling menyusup = hapus, hapus, tambah, tambah → opsi ganda.
+    const dom: unknown[] = [];
+    const port = createPort();
+    port.setContent.mockImplementation(async (_id: string, ...children: unknown[]) => {
+      dom.length = 0;
+      await new Promise((r) => setTimeout(r, 5));
+      dom.push(...children);
+    });
+    const combo = new TComboBox({ id: "combo", items: [] });
+    combo.bindEventHandler(port);
+
+    combo.items = ["a", "b", "c"]; // setter = setItems di latar belakang
+    await combo.setItems(["a", "b", "c"]);
+    await new Promise((r) => setTimeout(r, 20));
+
+    expect(dom).toHaveLength(3);
+    combo.dispose();
+  });
+
+  it("TListBox: setItems() beruntun juga tidak menggandakan baris", async () => {
+    const dom: unknown[] = [];
+    const port = createPort();
+    port.setContent.mockImplementation(async (_id: string, ...children: unknown[]) => {
+      dom.length = 0;
+      await new Promise((r) => setTimeout(r, 5));
+      dom.push(...children);
+    });
+    const list = new TListBox({ id: "list", items: [] });
+    list.bindEventHandler(port);
+    list.items = ["a", "b"];
+    await list.setItems(["a", "b"]);
+    await new Promise((r) => setTimeout(r, 20));
+    expect(dom).toHaveLength(2);
+    list.dispose();
+  });
+
   it("falls back to the first option or an empty selection", async () => {
     const port = createPort();
     const combo = new TComboBox({ id: "combo", items: ["a"] });
