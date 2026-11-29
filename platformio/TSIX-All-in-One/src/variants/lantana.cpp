@@ -39,10 +39,10 @@
 #endif
 
 // ── Lantana / MQTNL ──
-#define NODE_PORT     101
+#define NODE_PORT 101
 // #define LANTANA_HOST  "tsix"
-#define LANTANA_HOST  "jatitsix_3"
-#define LANTANA_PORT  1000
+#define LANTANA_HOST "wintsix"
+#define LANTANA_PORT 1000
 #define SEND_INTERVAL_MS 5000
 
 // Relay pins
@@ -118,7 +118,8 @@ void sendRelayStatus()
   bool ok = tsix.sendEncrypted(LANTANA_HOST, LANTANA_PORT, data);
   auth.noteSendResult(ok);
   Serial.printf("[TX] %s (%s)\n", data, ok ? "OK" : "FAILED");
-  if (ok) relayStatusPending = false;
+  if (ok)
+    relayStatusPending = false;
 }
 
 // ─────────────────────────────────────────────────────────────
