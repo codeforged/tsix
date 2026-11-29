@@ -248,27 +248,48 @@ Format wire **tidak berubah ukurannya**: `IV (12) || tag (16) || ciphertext`. Ya
 
 ## 9. Handshake dashboard v2 (SEC-04)
 
-Paket konfigurasi client (APK/URL + QR) berisi: kode bergabung, alamat server dashboard,
-`dashboardId` (acak, **bukan** turunan PIN), dan **fingerprint SHA-256 public key server
-dashboard**. PIN diberikan terpisah.
+Paket konfigurasi client berisi kode jaringan dan **kode dashboard**, ditambah PIN yang
+diberikan terpisah. Kode dashboard diterbitkan `lantana-ctl dashboard key-issue|key-rotate|code`
+atau Lantana CP, dan bukan rahasia:
 
 ```
-C → S  DASH2_HELLO     { dashboardId, clientNonce(16) }
-S → C  DASH2_CHALLENGE { serverPubKey, serverNonce(16),
-                         sig = RSA-PSS-SHA256(serverPriv, "DASH2|" + dashboardId + "|" + cN + "|" + sN) }
-C      verifikasi SHA-256(serverPubKey) == fingerprint terpin, lalu verifikasi sig
-C → S  DASH2_AUTH      { enc = RSA-OAEP-SHA256(serverPub, JSON{ pin, kc: 32 byte acak }) }
-S      batas percobaan per dashboardId; dekripsi; scrypt(pin, salt) == verifier?
-S → C  DASH2_OK        dienkripsi sessionKey
-sessionKey = HKDF-SHA256(ikm = kc, salt = cN || sN, info = "LANTANA-DASH2-SESSION", L = 32)
+ldash2:<alamat server>:<dashboardId>:<base32(SHA-256(kunci publik X25519 server))>:<checksum 8>
 ```
 
-- Transkrip yang disadap tidak berisi apa pun yang bisa dipakai menguji tebakan PIN:
-  PIN hanya ada di dalam RSA-OAEP ke server yang kuncinya dipin.
-- Server menyimpan `{ salt, scrypt(pin) }`, bukan `SHA-256(pin)`.
-- Batas: 5 kegagalan per `dashboardId` per 15 menit, lalu jeda bertingkat; tidak
-  bergantung pada alamat pengirim.
-- `keyTag` 1.x dihapus.
+`dashboardId` acak (bukan turunan PIN). Kunci server X25519 statis disimpan di
+`/etc/lantana/keys/dashboard-x25519.json` (root 0600) dan harus stabil, karena semua kode
+dashboard yang sudah dibagikan memin fingerprint-nya.
+
+```
+C → S  LANTANA_DASH2_HELLO      { dashboardId, clientNonce(16) }
+S → C  LANTANA_DASH2_CHALLENGE  { serverNonce(16), serverPublicKey }
+C      SHA-256(serverPublicKey) == fingerprint di kode dashboard? (kalau tidak: berhenti)
+C → S  LANTANA_DASH2_AUTH       { ephemeralKey, sealed }
+S      batas percobaan per dashboardId; buka sealed; scrypt(pinHash) == verifier?
+S → C  LANTANA_DASH_AUTH_OK     dienkripsi sessionKey (SecurityAgent)
+
+ss         = X25519(ephemeral client, kunci server)
+salt       = utf8(clientNonce + "|" + serverNonce)
+authKey    = HKDF-SHA256(ss, salt, "LANTANA-DASH2-AUTH|<dashboardId>|<ephemeralKey>", 32)
+sessionKey = HKDF-SHA256(ss, salt, "LANTANA-DASH2-SESSION|<dashboardId>|<ephemeralKey>", 32)
+sealed     = ChaCha20-Poly1305(authKey, nonce 0^12,
+               aad = "LANTANA-DASH2|<dashboardId>|<clientNonce>|<serverNonce>|<ephemeralKey>",
+               {"pinHash": SHA-256(PIN) hex})
+```
+
+- Transkrip yang disadap tidak bisa dipakai menguji tebakan PIN: `pinHash` hanya ada di dalam
+  AEAD yang kuncinya butuh kunci privat server.
+- Anggota jaringan yang menyamar sebagai alamat server (MITM) gagal: kunci publiknya tidak cocok
+  dengan fingerprint yang dipin, dan tanpa kunci privat ia tidak bisa membuat `AUTH_OK`.
+- Server menyimpan `scrypt(SHA-256(PIN))` (N=16384, r=8, p=1, salt 16 byte), bukan
+  `SHA-256(PIN)`. `accessKeyHash` lama dimigrasi otomatis tanpa menerbitkan ulang PIN.
+- Batas: 5 kegagalan per `dashboardId` per 15 menit, lalu diblokir 15 menit; tidak bergantung
+  pada alamat pengirim.
+- Handshake v1 (keyTag + HMAC dari PIN) dihapus; client lama mendapat NACK yang jelas.
+- Keputusan pemilik (2026-11-29): **X25519** untuk kunci server dashboard (tanpa dependensi baru
+  di app; menyimpang dari §14 butir 2 khusus untuk dashboard), satu kode dashboard, v1 langsung
+  dihapus.
+- Vektor uji: `scripts/fixtures/dash2-test-vectors.json` (node), salinannya di app Flutter.
 
 ## 10. Sniffer (bitshark)
 
