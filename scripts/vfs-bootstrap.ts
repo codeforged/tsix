@@ -158,7 +158,14 @@ async function main() {
                 if (stats.isDirectory()) {
                     syncDir(fullHostPath, fullVfsPath);
                 } else {
+                    // Launcher shell TANPA ekstensi (mis. `/usr/bin/tssh` berisi
+                    // `#!/bin/tsh`) — hanya di direktori executable. Berkas tanpa
+                    // ekstensi di luar itu (`/etc/passwd`, `/etc/shadow`,
+                    // `/etc/group`) SENGAJA tidak ikut: menimpanya = akun node hilang.
+                    const isLauncher = path.extname(item) === "" && needsBinaryMode(fullVfsPath);
+
                     const isTarget =
+                        isLauncher ||
                         item.endsWith(".ts") ||
                         item.endsWith(".js") ||
                         item.endsWith(".json") ||
@@ -282,7 +289,7 @@ async function main() {
                     // Auto-executable untuk file di direktori eksekusi
                     if (
                         needsBinaryMode(fullVfsPath) &&
-                        (fullVfsPath.endsWith(".ts") || fullVfsPath.endsWith(".js"))
+                        (isLauncher || fullVfsPath.endsWith(".ts") || fullVfsPath.endsWith(".js"))
                     ) {
                         applyBinaryMode(bkfs, fullVfsPath, "VFS-Bootstrap");
                     }
