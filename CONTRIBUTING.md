@@ -26,6 +26,35 @@ or PR discussion before merging.
 
 ---
 
+## Design principle: MQTNL is the only path between nodes
+
+**TSIX nodes talk to each other over MQTNL, and nothing else.** TSIX must not
+need a static public IP, a VPS or a cloud service — that commitment is the
+reason it exists. All a node needs is a way to reach an MQTT broker.
+
+**Who it is for:** pupils, university students and hobbyists who want to learn
+and tinker with IoT cheaply. An internet connection is enough, and a free MQTT
+broker will do.
+
+**What follows from that:** a shared, free broker leaves nodes exposed to
+hijacking. Assume the broker is hostile — anyone may read, inject, replay or
+drop traffic — and design every network feature to hold up against outside
+attackers. Security must not depend on the broker being private or trusted.
+
+Never assume anything beyond MQTNL when reaching another node: assume there is no
+TCP/IP route to it, no SSH, no `git pull` and no access to its host
+filesystem. This is not a preference to weigh against convenience.
+
+- Any feature that involves another node (remote shell, file transfer, network
+  filesystem, firmware and package updates) must work over MQTNL.
+- Do not add a feature that requires direct IP connectivity between nodes, port
+  forwarding, or a central server other than the MQTT broker.
+- Updating a remote node goes through TPKG (`tpkgd` serves, `tpkg` installs),
+  including `base-system`, which carries the kernel and bootloader. Packages
+  are tested before they are published to the repository.
+
+---
+
 ## Getting started
 
 ### 1. Clone & install
