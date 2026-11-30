@@ -106,7 +106,7 @@ offset  ukuran  field
 0       1       ver          = 0x02
 1       1       type         jenis frame (§4.1)
 2       1       fmt          0x00 = teks UTF-8, 0x01 = byte
-3       1       flags        bit0 = payload dienkripsi sesi (§4.2), bit1 = forwarded,
+3       1       flags        bit0 = payload dienkripsi sesi (§4.2), bit1 = forwarded (tidak dipakai, lihat §4.3),
                              bit lain = 0 (penerima menolak bit tak dikenal)
 4       4       instanceId   pengirim
 8       8       counter      pengirim
@@ -158,6 +158,15 @@ Untuk TEXT, device tetap memakai deteksi hex seperti 1.x (aplikasi di node TSIX 
 sendiri tanpa memasang kunci di driver). Untuk BYTES, bit0 memilih Binfeo atau Raw, jadi
 pengirim **wajib** menyetelnya dengan benar. Driver node menyetelnya bila lapisan sesi
 diterapkan. Device tidak merakit fragmen: payload ke device maksimal 5120 byte per frame.
+
+### 4.3 Bridge antar-broker (`forward`)
+
+Bridge tidak memegang kunci jaringan, padahal seluruh header masuk AAD (§5). Karena itu bridge:
+
+- subscribe hanya `mqtnl2/<networkId>/#` untuk jaringan yang disebutkan, tidak pernah `mqtnl2/#`;
+- meneruskan frame **byte per byte** ke topik yang sama (bit `forwarded` tidak bisa disetel);
+- mencegah echo dan loop dengan jejak hash frame yang sudah diteruskan;
+- boleh menyaring alamat dan port, karena header tidak dienkripsi.
 
 ## 5. Enkripsi frame (lapisan jaringan)
 

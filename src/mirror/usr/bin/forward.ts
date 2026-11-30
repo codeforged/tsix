@@ -1,5 +1,5 @@
 import { UserLib } from "@tsix/UserLib";
-import { PacketForwarder } from "@tsix/PacketForwarder";
+import { PacketForwarder, resolveNetworkIds } from "@tsix/PacketForwarder";
 import { Firewall, FIREWALL_DEFAULT_PATH } from "@tsix/Firewall";
 
 /**
@@ -12,6 +12,9 @@ import { Firewall, FIREWALL_DEFAULT_PATH } from "@tsix/Firewall";
  *   forward --start                         # Cek status bridge
  *   forward --stop                          # Stop bridge (PID file + SIGTERM)
  *   forward --top                           # Monitor real-time stats
+ *
+ * Jaringan MQTNL2 yang dibridge (default: jaringan node ini):
+ *   forward -s <a> -d <b> --network <id>    # id dari `ifconfig`; boleh diulang
  *
  * Firewall / ACL (opsional):
  *   forward --fw                            # Tampilkan aturan yang berlaku
@@ -150,6 +153,18 @@ export default class main {
         return;
       }
 
+      // Tanpa --network: jaringan MQTNL2 yang sedang dipakai node ini.
+      let interfaces: any[] = [];
+      try {
+        interfaces = (await lib.net.netstat())?.interfaces ?? [];
+      } catch (e) {}
+      const networks = resolveNetworkIds(args, interfaces);
+      if ("error" in networks) {
+        await lib.std.print(`Error: ${networks.error}\n`);
+        await lib.shell.exit(1);
+        return;
+      }
+
       await lib.std.print(
         `Establishing Broker Bridge: ${brokerA} <-> ${brokerB}\n`,
       );
@@ -169,7 +184,14 @@ export default class main {
         await lib.std.print("🔥 Firewall: dimatikan (--no-fw)\n");
       }
 
-      globalForwarder = new PacketForwarder(brokerA, brokerB);
+      for (const id of networks.ids) {
+        await lib.std.print(`🔒 MQTNL2 network: ${id}\n`);
+      }
+      if (networks.ids.length === 0) {
+        await lib.std.print("⚠️  No MQTNL2 network: only MQTNL 1.x is bridged (use --network <id>).\n");
+      }
+
+      globalForwarder = new PacketForwarder(brokerA, brokerB, { networkIds: networks.ids });
       globalForwarder.setFirewall(firewall);
       const success = await globalForwarder.startForward();
 
@@ -397,6 +419,7 @@ export default class main {
         output += `📡 MQTNL Broker Bridge Monitor\n`;
         output += `------------------------------------------------------\n`;
         output += `Bridge: ${stats.brokerA} <-> ${stats.brokerB}\n`;
+        output += `MQTNL2: ${stats.networkIds?.length ? stats.networkIds.join(", ") : "(none, 1.x only)"}\n`;
         output += `Status: ${stats.isRunning ? "ACTIVE" : "INACTIVE"} | Uptime: ${h}:${m}:${s}\n\n`;
         output += `Traffic Flow:\n`;
         output += `  A -> B: ${stats.packetsAtoB.toString().padStart(8)} pkts | ${this.formatBytes(stats.bytesAtoB).padStart(10)} | Rate: ${this.formatBytes(rateAtoB).padStart(9)}/s\n`;
@@ -436,6 +459,9 @@ export default class main {
 
   private async showSyntax(lib: UserLib) {
     await lib.std.print("Syntax: forward -s <broker_a> -d <broker_b>\n");
+    await lib.std.print(
+      "        --network <id>    # MQTNL2 network to bridge (default: this node's; see 'ifconfig')\n",
+    );
     await lib.std.print("        forward --start   # Cek status bridge\n");
     await lib.std.print("        forward --stop    # Stop bridge\n");
     await lib.std.print(
