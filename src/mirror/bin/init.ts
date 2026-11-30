@@ -244,7 +244,6 @@ export default class Init {
             await lib.std.print(colorBar + "\n\n");
         }
 
-        lib.std.print("\n");
         await spawnLogin(1);
 
         // Init process must never exit

@@ -1,5 +1,6 @@
 import { UserLib } from "../lib/UserLib";
 import * as bcrypt from "bcryptjs";
+import { ConfigParser } from "@tsix/ConfigParser";
 
 export default class Login {
     /**
@@ -16,6 +17,23 @@ export default class Login {
     static readonly VERIFY_WINDOW_MS = 60_000;
     /** Catatan percobaan gagal mode `--verify`: `{ "<ruid>": [timestamp, ...] }`, milik root. */
     static readonly VERIFY_STATE = "/var/run/login-verify.json";
+
+    /** printIssue(): "<distro> <hostname> tty<n>", gaya /etc/issue Unix. */
+    private async printIssue(lib: UserLib): Promise<void> {
+        try {
+            const ttyId = (await lib.shell.whoami())?.ttyId;
+            if (!ttyId || ttyId < 1) return;
+            const { distroname } = await lib.std.uname();
+            // Baca langsung dari VFS supaya nama baru tampil tanpa reboot; login
+            // SetUID root, jadi boleh membaca berkas 0600 ini.
+            const conf = new ConfigParser("/etc/sysconfig.conf", { reader: (path) => lib.fs.readFile(path) });
+            const fromConf = (await conf.load()) ? conf.get("shell", "defaultHostname") : undefined;
+            const hostname = fromConf || (await lib.shell.getenv("HOSTNAME"));
+            await lib.std.print([distroname, hostname, `tty${ttyId}`].filter(Boolean).join(" ") + "\n\n");
+        } catch (_) {
+            // Hanya hiasan: jangan sampai menghalangi login.
+        }
+    }
 
     /**
      * verifyOnly(): mode `--verify`. Periksa password sebagai root (perlu baca
@@ -136,6 +154,10 @@ export default class Login {
             }
             return false;
         };
+
+        // Baris identitas di bawah colorbar, hanya untuk prompt di konsol fisik
+        // (bukan sesi remote/PTY maupun `login <user>`).
+        if (!remote && !args?.[0]?.trim()) await this.printIssue(lib);
 
         try {
             while (true) {

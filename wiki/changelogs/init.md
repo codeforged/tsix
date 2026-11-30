@@ -4,6 +4,12 @@
 
 ---
 
+## 2026-11-30
+
+### Baris identitas sebelum prompt login: `<distro> <hostname> tty<n>`
+- **File:** `src/mirror/bin/login.ts`, `src/mirror/bin/init.ts`, `src/mirror/lib/UserLib.ts`
+- **Perubahan:** login di konsol fisik mencetak mis. `Antigonon leptopus tsix tty1`. Nama distro berasal dari `bootloader.conf` (lewat `uname`), hostname dibaca dari `/etc/sysconfig.conf` (`[shell] defaultHostname`, cadangan env `HOSTNAME`). Tidak tampil di sesi remote maupun `login <user>`. Satu baris kosong ekstra di init dibuang. Tipe `whoami()` kini menyebut `ttyId`.
+
 ## 2026-09-17
 
 ### Boot menjalankan `/etc/rc.local` bergaya SKRIP (shebang), legacy `.js` tetap jalan

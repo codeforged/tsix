@@ -1471,6 +1471,7 @@ export class ShellLib {
         ruid: number;
         groups: number[];
         username: string;
+        ttyId?: number;
     }> {
         return await this.dispatch(SyscallCode.WHOAMI, null);
     }
