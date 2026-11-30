@@ -164,6 +164,12 @@ export function resolveNetworkIds(
   return { ids: [...new Set(given)] };
 }
 
+/**
+ * Keepalive ke broker (detik). Default mqtt.js (60) baru menyadari koneksi mati
+ * setelah ~90 detik, dan selama itu paket hilang; 15 → sekitar 20 detik.
+ */
+export const KEEPALIVE_SEC = 15;
+
 /** Header MQTNL yang sudah diurai — dipakai firewall + penanda `forwarded`. */
 interface MqtnlHeader {
   format: "json" | "binary" | "mqtnl2";
@@ -253,29 +259,21 @@ export class PacketForwarder {
     if (this.isRunning) return false;
 
     try {
-      this.clientA = mqtt.connect(this.brokerAUrl);
-      this.clientB = mqtt.connect(this.brokerBUrl);
+      this.clientA = mqtt.connect(this.brokerAUrl, { keepalive: KEEPALIVE_SEC });
+      this.clientB = mqtt.connect(this.brokerBUrl, { keepalive: KEEPALIVE_SEC });
       this.startTime = Date.now();
 
       // --- Broker A Setup ---
-      this.clientA.on("connect", () => {
-        console.log(
-          `[PacketForwarder] Connected to Broker A: ${this.brokerAUrl}`,
-        );
-        this.subscribeAll(this.clientA);
-      });
+      this.watchLink(this.clientA, "Broker A", this.brokerAUrl);
+      this.clientA.on("connect", () => this.subscribeAll(this.clientA));
 
       this.clientA.on("message", (topic, message) => {
         this.bridge(message, topic, this.clientB, "A->B");
       });
 
       // --- Broker B Setup ---
-      this.clientB.on("connect", () => {
-        console.log(
-          `[PacketForwarder] Connected to Broker B: ${this.brokerBUrl}`,
-        );
-        this.subscribeAll(this.clientB);
-      });
+      this.watchLink(this.clientB, "Broker B", this.brokerBUrl);
+      this.clientB.on("connect", () => this.subscribeAll(this.clientB));
 
       this.clientB.on("message", (topic, message) => {
         this.bridge(message, topic, this.clientA, "B->A");
@@ -294,6 +292,35 @@ export class PacketForwarder {
       console.error(`[PacketForwarder] Start failed: ${e.message}`);
       return false;
     }
+  }
+
+  /**
+   * watchLink(): catat sambung, putus, dan lamanya putus, dengan waktu, supaya
+   * bisa dicocokkan dengan gangguan jaringan. Percobaan ulang yang gagal tidak
+   * dicatat lagi.
+   */
+  private watchLink(client: mqtt.MqttClient, label: string, url: string): void {
+    let up = false;
+    let downSince: number | null = null;
+    const stamp = () => new Date().toISOString();
+
+    client.on("connect", () => {
+      up = true;
+      if (downSince === null) {
+        console.log(`[PacketForwarder] Connected to ${label}: ${url}`);
+        return;
+      }
+      const seconds = Math.round((Date.now() - downSince) / 1000);
+      downSince = null;
+      console.log(`[PacketForwarder] ${stamp()} Reconnected to ${label}: ${url} (down ${seconds}s)`);
+    });
+
+    client.on("close", () => {
+      if (!up || !this.isRunning) return;
+      up = false;
+      downSince = Date.now();
+      console.warn(`[PacketForwarder] ${stamp()} Disconnected from ${label}: ${url}`);
+    });
   }
 
   /**
