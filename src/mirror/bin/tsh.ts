@@ -1089,11 +1089,18 @@ export class main implements IProgram {
      * pesan apa pun. Dengan peringatan ini, penyebabnya kelihatan di layar.
      *
      * Hanya aktif di dalam skrip (`scriptDepth > 0`) supaya console interaktif
-     * tidak berisik. Ambang bisa diatur lewat env `TSH_WAIT_HINT_MS`
+     * tidak berisik. Launcher di direktori bin (mis. `/usr/bin/tssh`) yang
+     * dipanggil LANGSUNG (bukan dari skrip lain) juga dikecualikan: sesi
+     * interaktif lewat launcher wajar berjalan lama. Launcher yang dipanggil
+     * dari skrip boot tetap diperingatkan.
+     * Ambang bisa diatur lewat env `TSH_WAIT_HINT_MS`
      * (default 15000 ms; 0 = matikan).
      */
     private async startScriptWaitHint(cmd: string): Promise<any> {
         if (this.scriptDepth === 0) return undefined;
+        if (this.scriptDepth === 1 && /^\/(usr\/(local\/)?)?s?bin\/[^\/]+$/.test(this.scriptArgs[0] ?? "")) {
+            return undefined;
+        }
 
         const envMs = await this.env("TSH_WAIT_HINT_MS");
         const timeoutMs = envMs === null || envMs === undefined || envMs === "" ? 15000 : parseInt(envMs, 10);
