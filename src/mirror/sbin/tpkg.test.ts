@@ -1,5 +1,6 @@
 import { describe, it, expect, beforeEach, afterEach } from "vitest";
 import { createRequire } from "module";
+import { randomBytes } from "crypto";
 
 // Di VFS, program memuat esbuild host lewat `global.require` (disediakan
 // WorkerEntry). tpkgd memakainya untuk meng-compile bundle binary.
@@ -1692,5 +1693,85 @@ describe("SEC-16 cakupan tanda tangan bundle", { timeout: 30_000 }, () => {
         expect(await verify({ ...reply, onAfter: "/tmp/evil-transpile.js" })).toBeNull();
         expect(await verify({ ...reply, undoScript: "/tmp/evil.js" })).toBeNull();
         expect(await verify({ ...reply, files: [{ ...reply.files[0], permissions: 0o4755 }] })).toBeNull();
+    });
+});
+
+describe("Transfer bundle per potongan", { timeout: 60_000 }, () => {
+    let world: World;
+    let daemonRun: Promise<void> | null = null;
+    /** Paket data yang dikirim server ke klien. */
+    let toClient: number[] = [];
+
+    // Hampir tidak bisa dikompres, supaya jumlah potongannya banyak (> batas 120/menit).
+    const big = randomBytes(450_000).toString("base64");
+
+    beforeEach(() => {
+        world = new World();
+        daemonRun = null;
+        toClient = [];
+    });
+    afterEach(async () => {
+        if (daemonRun) await stopDaemon(world, daemonRun);
+    });
+
+    async function install(drop: (n: number) => boolean = () => false, args: string[] = []) {
+        setupRepo(world, [mkPkg("besar", "1.0.0", ["/opt/test/besar.dat"])], { "/opt/test/besar.dat": big });
+        const deliver = world.deliver.bind(world);
+        let large = 0;
+        world.deliver = (node, port, pkt) => {
+            if (node === world.clientNode) {
+                const size = String(pkt.data).length;
+                toClient.push(size);
+                if (size > 4000 && drop(++large)) return;
+            }
+            deliver(node, port, pkt);
+        };
+        daemonRun = (await startDaemon(world)).running;
+        const client = new TpkgClient();
+        (client as any).partTimeoutMs = 100;
+        await client.execute(world.makeLib(world.clientNode) as any, ["install", "besar", "--from", "server", "--yes", ...args]);
+    }
+
+    const installed = () => world.fs(world.clientNode).files.get("/opt/test/besar.dat");
+
+    it("bundle besar tiba utuh lewat paket-paket kecil, tanpa terkena rate limit", async () => {
+        await install();
+
+        expect(installed()).toBe(big);
+        expect(toClient.length).toBeGreaterThan(120);
+        expect(Math.max(...toClient)).toBeLessThan(12_000);
+        expect(world.logs.join("\n")).not.toMatch(/rate limit/);
+    });
+
+    it("potongan yang hilang diminta ulang", async () => {
+        await install((n) => n % 7 === 0);
+
+        expect(installed()).toBe(big);
+    });
+
+    it("jalur mati di tengah → gagal dengan pesan jelas, tidak ada yang terpasang", async () => {
+        await install((n) => n > 20);
+
+        expect(out(world)).toMatch(/part \d+\/\d+/);
+        expect(installed()).toBeUndefined();
+    });
+
+    it("klien lama (tanpa `chunked`) tetap menerima BUNDLE_REPLY utuh", async () => {
+        setupServer(world);
+        daemonRun = (await startDaemon(world)).running;
+        const client = new TpkgClient() as any;
+        client.lib = world.makeLib(world.clientNode);
+        world.fs(world.clientNode).files.set("/etc/tpkg/config.json", "{}");
+        client.trustedRepos = "/etc/tpkg/trusted_repos";
+        const session = await client.establishSecureSession("server");
+        await client.lib.net.sendto(
+            session.fd,
+            session.address,
+            session.port,
+            session.agent.securePacketOut(JSON.stringify({ type: "GET_BUNDLE", name: "hello-world" })),
+        );
+        const reply = await client.recvExpect(session.fd, ["BUNDLE_REPLY"], 5000, { agent: session.agent });
+
+        expect(reply?.name).toBe("hello-world");
     });
 });

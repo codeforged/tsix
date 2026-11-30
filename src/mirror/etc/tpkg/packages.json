@@ -865,7 +865,7 @@
         },
         {
             "name": "tpkg",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "Layanan server repository TPKG: daemon tpkgd, bootstrap demo, alat debug dan katalog. Klien tpkg tersedia di base-system.",
             "author": "TSIX",
             "needReboot": false,

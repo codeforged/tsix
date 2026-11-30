@@ -4,6 +4,9 @@ import { SMQTNL_IOCTL } from "../lib/NetworkLib";
 import { utf8ToVfsBytes, vfsBytesToUtf8 } from "@common/VfsText";
 import {
     TPKG_DEFAULT_PORT,
+    TPKG_MAX_PARTS,
+    TPKG_PART_WINDOW,
+    unpackBundle,
     TPKG_PROTOCOL_VERSION,
     binaryPath,
     bundleDigest,
@@ -27,10 +30,11 @@ import {
 
 /**
  * Versi klien tpkg (yang dicetak `tpkg -v`). Naikkan setiap kali perilaku klien
- * berubah. 1.1.0 = dependensi, upgrade, konfirmasi skrip, conffile `/etc`,
+ * berubah. 1.2.0 = bundle diunduh per potongan (gzip, potongan hilang diulang).
+ * 1.1.0 = dependensi, upgrade, konfirmasi skrip, conffile `/etc`,
  * `rollback` dihapus.
  */
-const TPKG_CLIENT_VERSION = "1.1.0";
+const TPKG_CLIENT_VERSION = "1.2.0";
 
 /** Penanda image (ditulis `twrapper --no-mirror`), gaya /etc/os-release. */
 const RELEASE_PATH = "/etc/tsix-release";
@@ -967,34 +971,90 @@ export class Main {
         }
     }
 
-    /** fetchBundle(): GET_BUNDLE sekali jalan (tanpa retry). */
+    /** Batas tunggu satu potongan sebelum diminta ulang, dan banyaknya percobaan. */
+    private partTimeoutMs = 5000;
+    private partAttempts = 6;
+
+    /** fetchBundle(): GET_BUNDLE sekali jalan (tanpa retry). Server lama membalas utuh. */
     private async fetchBundle(session: any, pkgName: string, source: boolean = false): Promise<any | null> {
         await this.lib.net.sendto(
             session.fd,
             session.address,
             session.port,
-            session.agent.securePacketOut(JSON.stringify({ type: "GET_BUNDLE", name: pkgName, ...(source ? { source: true } : {}) })),
+            session.agent.securePacketOut(JSON.stringify({ type: "GET_BUNDLE", name: pkgName, chunked: true, ...(source ? { source: true } : {}) })),
         );
-        // Timeout longgar: bundle besar butuh waktu kirim (banyak fragmen MQTNL).
-        return await this.recvExpect(session.fd, ["BUNDLE_REPLY", "ERROR"], 20000, {
+        // Timeout longgar: server meng-compile dulu; server lama mengirim bundle utuh.
+        return await this.recvExpect(session.fd, ["BUNDLE_BEGIN", "BUNDLE_REPLY", "ERROR"], 20000, {
             from: session.address,
             agent: session.agent,
         });
     }
 
+    /**
+     * fetchParts(): Ambil potongan bundle, beberapa sekaligus. Potongan yang tidak
+     * tiba diminta ulang; yang sudah ada tidak diulang.
+     */
+    private async fetchParts(session: any, begin: any): Promise<any> {
+        const total = begin.parts;
+        if (!Number.isInteger(total) || total <= 0 || total > TPKG_MAX_PARTS) {
+            throw new Error("server announced an invalid bundle size");
+        }
+        const send = (message: object) =>
+            this.lib.net.sendto(session.fd, session.address, session.port, session.agent.securePacketOut(JSON.stringify(message)));
+
+        const parts: string[] = new Array(total);
+        const asked = new Map<number, { at: number; tries: number }>();
+        let next = 0;
+        let received = 0;
+        let reported = 0;
+
+        while (received < total) {
+            while (asked.size < TPKG_PART_WINDOW && next < total) {
+                asked.set(next, { at: Date.now(), tries: 1 });
+                await send({ type: "GET_PART", id: begin.id, index: next++ });
+            }
+
+            const reply = await this.recvExpect(session.fd, ["PART"], 100, { from: session.address, agent: session.agent });
+            if (reply && reply.id === begin.id && typeof reply.data === "string" && asked.delete(reply.index)) {
+                parts[reply.index] = reply.data;
+                received++;
+                const percent = Math.floor((received * 100) / total);
+                if (total > 20 && percent >= reported + 10) {
+                    reported = percent;
+                    await this.lib.std.print(`   received ${percent}% (${received}/${total} parts)\n`);
+                }
+            }
+
+            for (const [index, state] of asked) {
+                if (Date.now() - state.at < this.partTimeoutMs) continue;
+                if (state.tries >= this.partAttempts) {
+                    throw new Error(`no reply for part ${index + 1}/${total} after ${state.tries} attempts`);
+                }
+                state.at = Date.now();
+                state.tries++;
+                await send({ type: "GET_PART", id: begin.id, index });
+            }
+        }
+
+        await send({ type: "BUNDLE_DONE", id: begin.id });
+        return unpackBundle(parts, begin.sha256);
+    }
+
     /** fetchBundleWithRetry(): ulangi pengambilan bundle dengan backoff. */
     private async fetchBundleWithRetry(session: any, pkgName: string, source: boolean = false): Promise<any | null> {
         try {
-            return await this.withRetry(
+            const reply = await this.withRetry(
                 async () => {
-                    const reply = await this.fetchBundle(session, pkgName, source);
-                    if (!reply) throw new Error("timeout waiting for bundle");
-                    return reply;
+                    const first = await this.fetchBundle(session, pkgName, source);
+                    if (!first) throw new Error("timeout waiting for bundle");
+                    return first;
                 },
                 3,
                 1000,
                 "fetch bundle",
             );
+            // Kegagalan potongan tidak mengulang dari awal: tiap potongan sudah diulang.
+            return reply.type === "BUNDLE_BEGIN" ? await this.fetchParts(session, reply) : reply;
         } catch (e: any) {
             await this.lib.std.print(`❌ ${e.message}\n`);
             return null;

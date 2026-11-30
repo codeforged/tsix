@@ -1,3 +1,4 @@
+import * as zlib from "zlib";
 import * as crypto from "crypto";
 
 /**
@@ -502,4 +503,35 @@ export function formatBytes(bytes: number): string {
     if (n < 1024) return `${n} B`;
     if (n < 1024 * 1024) return `${(n / 1024).toFixed(1)} KB`;
     return `${(n / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+/**
+ * Transfer bundle per potongan.
+ *
+ * Satu pesan MQTNL berisi seluruh bundle (QoS 0) gagal total bila satu fragmen
+ * hilang. Klien yang mengirim `chunked: true` menerima BUNDLE_BEGIN, lalu meminta
+ * potongan (GET_PART); yang hilang cukup diminta ulang. Isinya BUNDLE_REPLY yang
+ * sama (bertanda tangan), di-gzip lalu dipotong.
+ */
+export const TPKG_PART_BYTES = 3600; // ± 2 fragmen MQTNL2 setelah base64 + enkripsi hex
+export const TPKG_PART_WINDOW = 4; // potongan yang boleh diminta sekaligus
+export const TPKG_MAX_PARTS = 20000;
+/** Batas hasil dekompresi, supaya server nakal tidak menghabiskan memori. */
+export const TPKG_MAX_UNPACKED = 32 * 1024 * 1024;
+
+export function packBundle(reply: unknown): { parts: string[]; size: number; sha256: string } {
+    const packed = zlib.gzipSync(Buffer.from(JSON.stringify(reply), "utf8"));
+    const parts: string[] = [];
+    for (let i = 0; i < packed.length; i += TPKG_PART_BYTES) {
+        parts.push(packed.subarray(i, i + TPKG_PART_BYTES).toString("base64"));
+    }
+    return { parts, size: packed.length, sha256: crypto.createHash("sha256").update(packed).digest("hex") };
+}
+
+export function unpackBundle(parts: string[], sha256: string): any {
+    const packed = Buffer.concat(parts.map((p) => Buffer.from(p, "base64")));
+    if (crypto.createHash("sha256").update(packed).digest("hex") !== sha256) {
+        throw new Error("bundle corrupted in transfer (sha256 mismatch)");
+    }
+    return JSON.parse(zlib.gunzipSync(packed, { maxOutputLength: TPKG_MAX_UNPACKED }).toString("utf8"));
 }

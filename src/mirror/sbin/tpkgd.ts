@@ -10,6 +10,7 @@ import {
     formatBytes,
     isBinaryCandidate,
     isSafeHostDst,
+    packBundle,
     parseDependency,
     sha256Hex,
     type TpkgBundleFile,
@@ -138,6 +139,9 @@ export class Main {
             const text = this.payloadText(packet.data);
 
             try {
+                // Potongan transfer yang sedang berjalan tidak dihitung rate limit.
+                if (await this.handlePartRequest(fd, packet, text)) continue;
+
                 if (!this.checkRateLimit(src)) {
                     this.stats.denied++;
                     await this.lib.std.log(`rate limit: ${src} denied`, "tpkgd");
@@ -312,6 +316,42 @@ export class Main {
         return { ...this.stats, sessions: this.sessions.size };
     }
 
+    /**
+     * handlePartRequest(): GET_PART / BUNDLE_DONE untuk transfer milik sesi ini.
+     * Return false kalau paketnya bukan itu — diproses jalur biasa (kena rate limit).
+     */
+    private async handlePartRequest(fd: number, packet: any, text: string): Promise<boolean> {
+        const session: any = this.sessions.get(this.sessionId(packet));
+        const transfer = session?.transfer;
+        if (!transfer || text.startsWith("{")) return false;
+
+        let request: any;
+        try {
+            request = JSON.parse(session.agent.securePacketIn(text));
+        } catch (e) {
+            return false;
+        }
+        if (!request || request.id !== transfer.id) return false;
+        session.lastActivity = Date.now();
+
+        if (request.type === "BUNDLE_DONE") {
+            delete session.transfer;
+            return true;
+        }
+        const index = request.index;
+        if (request.type !== "GET_PART" || !Number.isInteger(index) || index < 0 || index >= transfer.parts.length) {
+            return false;
+        }
+        // Batas kirim ulang per transfer: klien nakal tidak bisa meminta tanpa henti.
+        if (++transfer.served > transfer.parts.length * 10) {
+            delete session.transfer;
+            return true;
+        }
+        const reply = { type: "PART", id: transfer.id, index, data: transfer.parts[index] };
+        await this.lib.net.sendto(fd, packet.src, packet.port, session.agent.securePacketOut(JSON.stringify(reply)));
+        return true;
+    }
+
     private async handleRequest(fd: number, packet: any, text: string) {
         const sid = this.sessionId(packet);
         const session = this.sessions.get(sid);
@@ -430,7 +470,15 @@ export class Main {
             // onAfter, undoScript, needReboot), bukan seluruh konten (SEC-16).
             reply.signature = SecurityAgent.sign(this.privateKey, bundleSignatureDigest(reply));
 
-            await this.lib.net.sendto(fd, src, srcPort, session.agent.securePacketOut(JSON.stringify(reply)));
+            let message: any = reply;
+            if (request.chunked === true) {
+                const { parts, size, sha256 } = packBundle(reply);
+                const id = SecurityAgent.generateSessionKey().toString("hex").slice(0, 16);
+                // Satu transfer per sesi; yang lama dibuang supaya memori tidak menumpuk.
+                (session as any).transfer = { id, parts, served: 0 };
+                message = { type: "BUNDLE_BEGIN", name: pkg.name, id, parts: parts.length, size, sha256 };
+            }
+            await this.lib.net.sendto(fd, src, srcPort, session.agent.securePacketOut(JSON.stringify(message)));
             await this.lib.std.log(
                 `[BUNDLE] ${pkg.name} v${pkg.version} (${variant}): ${files.length} file(s) (${formatBytes(total)}) -> ${src}`,
                 "tpkgd",

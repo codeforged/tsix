@@ -149,8 +149,11 @@ sequenceDiagram
     U->>S: INFO <dep> (cek: file sudah ada di disk?)
     Note over U: tanya: [Y]es / [i]gnore / [a]bort
     loop tiap paket (dependensi lebih dulu)
-        U->>S: GET_BUNDLE
-        S->>U: bundle + signature(bundleDigest)
+        U->>S: GET_BUNDLE (chunked)
+        S->>U: BUNDLE_BEGIN (jumlah potongan + sha256)
+        U->>S: GET_PART (4 sekaligus, yang hilang diulang)
+        S->>U: PART
+        Note over U: gabung + gunzip → bundle + signature(bundleDigest)
         Note over U: 1) verifikasi signature (RSA)<br/>2) verifikasi SHA-256 & ukuran per file
         Note over U: 3) backup file tujuan yang akan ditimpa
         U->>U: tulis ke VFS + chmod (gagal → pulihkan backup)
@@ -159,6 +162,15 @@ sequenceDiagram
         U->>U: jalankan onAfterDownload (bila disetujui)
     end
 ```
+
+### Transfer per potongan (klien 1.2.0)
+
+Bundle di-gzip lalu dipotong 3600 byte; klien memintanya potongan demi potongan,
+jadi satu paket yang hilang tidak menggugurkan seluruh unduhan. Potongan tanpa
+balasan 5 detik diminta ulang, paling banyak 6 kali. Permintaan potongan tidak
+dihitung rate limit. Klien lama tetap menerima bundle utuh, dan klien baru tetap
+bisa memakai server lama. Untuk memperbarui node yang jauh, pasang paket kecil
+`tpkg` lebih dulu di **kedua sisi** (klien dan server), reboot, baru paket besar.
 
 Empat lapis pengamanan sebelum satu byte pun ditulis:
 
@@ -587,7 +599,8 @@ Perilaku:
 
 - Bind socket + pin framing MQTNL (JSON) supaya protokol tidak tertukar peer lain,
   lalu daemonize.
-- Melayani `LIST` (katalog), `INFO <pkg>` (detail), `GET_BUNDLE <pkg>` (file + signature).
+- Melayani `LIST` (katalog), `INFO <pkg>` (detail), `GET_BUNDLE <pkg>` (file + signature,
+  utuh atau per potongan lewat `GET_PART`).
 - Saran nama paket ala "did you mean" (Levenshtein) kalau paket tidak ada.
 - Rate limit per pengirim (120 permintaan/menit). Permintaan berlebih diabaikan
   tanpa balasan (hanya dicatat di log tpkgd), sehingga klien melihat timeout.
