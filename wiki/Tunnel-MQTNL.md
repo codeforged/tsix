@@ -97,6 +97,14 @@ di-tunnel, paket akan hilang tanpa jawaban.
 
 ## Konfigurasi
 
+### Jaringan MQTNL2
+
+Tunnel **hanya berjalan di MQTNL2**. Secara default device tunnel memakai kode jaringan node
+(interface default), jadi tidak ada yang perlu diatur. Untuk memberinya jaringan sendiri:
+`sudo tsix-net join <kode> smqtnltun0` (disimpan di `/etc/mqtnl2/smqtnltun0.code`). Tanpa kode
+jaringan sama sekali, atau bila alamatnya tidak sah untuk MQTNL2, device tunnel tidak dinyalakan.
+Node relay (`vpns`) harus berada di jaringan yang sama.
+
 ```ini
 # ── X: node di broker yang dibatasi ──────────────────────────────
 [network]

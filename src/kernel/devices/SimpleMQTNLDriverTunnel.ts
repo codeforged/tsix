@@ -1,7 +1,7 @@
 ﻿import { KContext } from "./IDevice";
 import { PacketFlags } from "../../common/PacketFlags";
 import { SecurityAgent } from "../../common/SecurityAgent";
-import { SimpleMQTNLDriver } from "./SimpleMQTNLDriver";
+import { Mqtnl2Options, SimpleMQTNLDriver } from "./SimpleMQTNLDriver";
 import {
   TunnelFrame,
   TunnelKind,
@@ -201,8 +201,9 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     hsFail: 0,
   };
 
-  constructor(spec: TunnelIfaceSpec) {
-    super(spec.deviceName, spec.broker, spec.address);
+  /** `mqtnl2` selalu diisi kernel; tunnel tidak dinyalakan tanpa jaringan MQTNL2. */
+  constructor(spec: TunnelIfaceSpec, mqtnl2?: Mqtnl2Options) {
+    super(spec.deviceName, spec.broker, spec.address, {}, mqtnl2);
 
     const peer = parseTunnelPeer(spec.peer, spec.port ?? DEFAULT_TUNNEL_PORT);
     this.peerAddress = peer.address;

@@ -3,6 +3,7 @@ import { RamFS } from "../../vfs/RamFS";
 import { BKFS } from "../../vfs/BKFS";
 import { encodeJoinCode } from "./Mqtnl2Keys";
 import {
+    loadTunnelNetwork,
     codeFsFromVfs,
     loadNetworkCode as loadRaw,
     mqtnl2AddressProblem,
@@ -102,5 +103,44 @@ describe("kode jaringan MQTNL2 di VFS: /etc/mqtnl2/<iface>.code (SEC-21c)", () =
         expect(mqtnl2AddressProblem("kebun_2")).toBeNull();
         expect(mqtnl2AddressProblem("Kebun")).toMatch(/kebun/);
         expect(mqtnl2AddressProblem("a b")).toBeTruthy();
+    });
+});
+
+describe("loadTunnelNetwork: kode untuk interface tunnel", () => {
+    const A = Buffer.alloc(32, 1);
+    const B = Buffer.alloc(32, 2);
+    function setup() {
+        const vfs = new RamFS("t", 0, 0, 0o755);
+        vfs.mkdir("/etc", 0, 0, 0o755);
+        const cfs = codeFsFromVfs(vfs);
+        return { vfs, cfs, save: (dev: string, s: Buffer) => saveRaw(cfs, dev, encodeJoinCode(s)) };
+    }
+    const secretOf = (r: any) => (r.status === "ok" ? r.secret : null);
+
+    it("tanpa berkas sendiri: memakai kode node, urut sesuai kandidat", async () => {
+        const t = setup();
+        await t.save("smqtnl0", A);
+        await t.save("smqtnl1", B);
+        expect(secretOf(await loadTunnelNetwork(t.cfs, "tun0", ["smqtnl1", "smqtnl0"]))).toEqual(B);
+        expect(secretOf(await loadTunnelNetwork(t.cfs, "tun0", ["tidak-ada", "smqtnl0"]))).toEqual(A);
+    });
+
+    it("berkas sendiri mengalahkan kode node", async () => {
+        const t = setup();
+        await t.save("smqtnl0", A);
+        await t.save("tun0", B);
+        expect(secretOf(await loadTunnelNetwork(t.cfs, "tun0", ["smqtnl0"]))).toEqual(B);
+    });
+
+    it("tidak ada kode sama sekali: none; berkas rusak: error, tidak loncat ke jaringan lain", async () => {
+        const t = setup();
+        expect((await loadTunnelNetwork(t.cfs, "tun0", ["smqtnl0"])).status).toBe("none");
+        await t.save("smqtnl0", A);
+        await t.save("smqtnl1", B);
+        t.vfs.chmod(networkCodePath("smqtnl0"), 0o644);
+        expect((await loadTunnelNetwork(t.cfs, "tun0", ["smqtnl0", "smqtnl1"])).status).toBe("error");
+        await t.save("tun0", A);
+        t.vfs.chmod(networkCodePath("tun0"), 0o644);
+        expect((await loadTunnelNetwork(t.cfs, "tun0", ["smqtnl1"])).status).toBe("error");
     });
 });

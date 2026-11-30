@@ -16,7 +16,7 @@ import { PortManager } from "./PortManager";
 import { SimpleMQTNLDriver, Mqtnl2Options } from "./devices/SimpleMQTNLDriver";
 import { deriveNetwork } from "../common/mqtnl2/Mqtnl2Keys";
 import { isValidAddress } from "../common/mqtnl2/Mqtnl2Frame";
-import { codeFsFromVfs, loadNetworkCode } from "../common/mqtnl2/NetworkCodeFile";
+import { codeFsFromVfs, loadNetworkCode, loadTunnelNetwork } from "../common/mqtnl2/NetworkCodeFile";
 import { SimpleMQTNLDriverTunnel } from "./devices/SimpleMQTNLDriverTunnel";
 import { TTYManager } from "./tty/TTYManager";
 import { TTYDevice } from "./devices/TTYDevice";
@@ -283,9 +283,31 @@ export class Kernel {
         // Initialize Tunnel Interfaces (`[tunnel.*]`) — device yang membungkus paket
         // ke node relay di broker lain. Tidak ada section → tidak ada device baru,
         // jadi node lama berperilaku persis seperti sebelumnya.
+        // Tunnel selalu MQTNL2: memakai `/etc/mqtnl2/<tunnel>.code`, atau kode
+        // interface node (default lebih dulu).
+        const nodeIfaces = (cfg.network.interfaces ?? []).map((i) => i.deviceName);
+        const candidates = [cfg.network.defaultDevice, ...nodeIfaces].filter((n) => nodeIfaces.includes(n));
         for (const tun of cfg.network.tunnels ?? []) {
             try {
-                this.devices[tun.deviceName] = new SimpleMQTNLDriverTunnel(tun);
+                const loaded = this.rootFs
+                    ? await loadTunnelNetwork(codeFsFromVfs(this.rootFs), tun.deviceName, candidates)
+                    : ({ status: "none" } as const);
+                if (loaded.status !== "ok") {
+                    const reason = loaded.status === "error" ? loaded.reason : "tidak ada jaringan MQTNL2 ('sudo tsix-net create' / 'join')";
+                    this.bootLog(`Tunnel interface '${tun.deviceName}': ${reason}; interface dimatikan.`, false);
+                    continue;
+                }
+                if (!isValidAddress(tun.address)) {
+                    this.bootLog(
+                        `Tunnel interface '${tun.deviceName}': alamat '${tun.address}' tidak sah untuk MQTNL2 (huruf kecil, angka, '.', '_', '-'); interface dimatikan.`,
+                        false,
+                    );
+                    continue;
+                }
+                this.devices[tun.deviceName] = new SimpleMQTNLDriverTunnel(tun, {
+                    networkSecret: loaded.secret,
+                    stateFile: path.resolve(process.cwd(), ".mqtnl2-state", `${tun.deviceName}.json`),
+                });
                 this.bootLog(`Tunnel interface '${tun.deviceName}' → relay ${tun.peer}`, true);
             } catch (e: any) {
                 this.bootLog(`Tunnel interface '${tun.deviceName}' gagal dibuat: ${e.message}`, false);

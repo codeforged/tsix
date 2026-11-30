@@ -134,3 +134,19 @@ export function codeFsFromVfs(vfs: {
         unlink: (p) => vfs.unlink(p),
     };
 }
+
+/**
+ * Kode jaringan untuk interface tunnel (selalu MQTNL2).
+ *
+ * Berkas milik tunnel sendiri dipakai bila ada; kalau tidak, tunnel memakai kode
+ * interface node (`candidates`, urut prioritas). Berkas rusak = error: jangan
+ * diam-diam pindah ke jaringan lain.
+ */
+export async function loadTunnelNetwork(fs: CodeFs, deviceName: string, candidates: string[]): Promise<NetworkCodeLoad> {
+    for (const name of [deviceName, ...candidates]) {
+        if (!isValidDeviceName(name)) continue;
+        const loaded = await loadNetworkCode(fs, name);
+        if (loaded.status !== "none") return loaded;
+    }
+    return { status: "none" };
+}

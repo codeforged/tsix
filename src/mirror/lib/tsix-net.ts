@@ -49,7 +49,8 @@ network layer). The join code is stored in ${MQTNL2_DIR}/<iface>.code
   tsix-net rotate [iface]      Replace the code with a new one
   tsix-net leave [iface]       Leave the network (interface back to MQTNL 1.x)
 
-Without [iface] the command applies to every MQTNL interface.
+Without [iface] the command applies to every MQTNL interface. Tunnel interfaces
+share the node's network unless you name one to give it its own.
 Options: --force (create/join: replace an existing code)
 
 Every node, ESP device and app on the same network must use the same code.
@@ -69,7 +70,6 @@ function targetsOf(ctx: TsixNetContext, deviceName: string | undefined): Target[
         const names = all.map((i) => i.deviceName).join(", ") || "(none)";
         return `interface '${deviceName}' is not running (interfaces: ${names})`;
     }
-    if (found.tunnel) return `'${deviceName}' is a tunnel interface; tunnels stay on MQTNL 1.x for now`;
     return [found];
 }
 
@@ -121,7 +121,7 @@ export async function runTsixNet(args: string[], ctx: TsixNetContext): Promise<n
     try {
         switch (cmd) {
             case "status": {
-                const names = new Set(ctx.interfaces.filter((i) => !i.tunnel).map((i) => i.deviceName));
+                const names = new Set(ctx.interfaces.map((i) => i.deviceName));
                 for (const n of await listCodeFiles(ctx)) names.add(n);
                 if (names.size === 0) {
                     await out("No MQTNL interfaces.\n");
@@ -136,7 +136,9 @@ export async function runTsixNet(args: string[], ctx: TsixNetContext): Promise<n
                         line += `\n           ✗ ${file.reason} — the interface stays OFF until this is fixed`;
                     } else {
                         const configured = file.status === "ok" ? deriveNetwork(file.secret).networkIdText : undefined;
-                        if (configured !== iface?.networkId) {
+                        if (iface?.tunnel && !configured) {
+                            line += " (tunnel: shares the node's network)";
+                        } else if (configured !== iface?.networkId) {
                             line += configured
                                 ? `\n           → configured: MQTNL2 ${configured} (reboot to apply)`
                                 : `\n           → configured: MQTNL 1.x (reboot to apply)`;
@@ -216,7 +218,10 @@ export async function runTsixNet(args: string[], ctx: TsixNetContext): Promise<n
                     await out("No MQTNL2 network configured on those interfaces.\n");
                     return 0;
                 }
-                await out(`${left.join(", ")}: left the network; back to MQTNL 1.x (no network encryption) after reboot.\n`);
+                const tunnels = left.filter((n) => targets.some((t) => t.deviceName === n && t.tunnel));
+                const others = left.filter((n) => !tunnels.includes(n));
+                if (tunnels.length) await out(`${tunnels.join(", ")}: own network removed; uses the node's network again after reboot.\n`);
+                if (others.length) await out(`${others.join(", ")}: left the network; back to MQTNL 1.x (no network encryption) after reboot.\n`);
                 return 0;
             }
 

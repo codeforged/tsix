@@ -84,13 +84,33 @@ describe("tsix-net (SEC-21c): kelola kode jaringan MQTNL2 di /etc/mqtnl2", () =>
         expect(t2.vfs.exists(networkCodePath("smqtnl0"))).toBe(false);
     });
 
-    it("interface tunnel dilewati (tetap 1.x)", async () => {
+    it("tanpa nama: tunnel tidak diberi berkas sendiri (memakai kode node)", async () => {
         const t = setup([
             { deviceName: "smqtnl0", address: "kebun" },
             { deviceName: "tun0", address: "kebun-tun", tunnel: true },
         ]);
         expect(await t.run("join", CODE)).toBe(0);
         expect(t.vfs.exists(networkCodePath("tun0"))).toBe(false);
+    });
+
+    it("tunnel bisa diberi jaringan sendiri dengan menyebut namanya", async () => {
+        const t = setup([
+            { deviceName: "smqtnl0", address: "kebun", networkId: NETID },
+            { deviceName: "tun0", address: "kebun-tun", tunnel: true, networkId: NETID },
+        ]);
+        await t.run("join", CODE, "smqtnl0");
+        t.out.length = 0;
+        expect(await t.run("status")).toBe(0);
+        expect(t.text()).toMatch(/tun0.*MQTNL2/);
+        expect(t.text()).not.toContain("configured: MQTNL 1.x");
+
+        expect(await t.run("join", CODE, "tun0")).toBe(0);
+        expect(t.vfs.exists(networkCodePath("tun0"))).toBe(true);
+        t.out.length = 0;
+        expect(await t.run("leave", "tun0")).toBe(0);
+        expect(t.vfs.exists(networkCodePath("tun0"))).toBe(false);
+        expect(t.text()).toMatch(/node's network/);
+        expect(t.text()).not.toContain("1.x");
     });
 
     it("show: mencetak kode dan networkId", async () => {

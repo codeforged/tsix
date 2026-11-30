@@ -53,6 +53,9 @@ filesystem. This is not a preference to weigh against convenience.
   including `base-system`, which carries the kernel and bootloader. Packages
   are tested before they are published to the repository.
 
+**MQTNL2 is the protocol from here on.** New features and fixes target MQTNL2
+only; MQTNL 1.x is legacy, kept until it is removed, and gets no new work.
+
 ---
 
 ## Getting started

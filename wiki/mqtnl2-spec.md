@@ -343,3 +343,5 @@ dan transkrip handshake dashboard v2 dengan kunci uji.
 6. MQTNL 1.x **dihapus sepenuhnya** setelah MQTNL2 stabil. Belum ada perangkat 1.x di tempat client;
    satu-satunya pemakai adalah smarthome milik pemilik, yang akan di-upgrade. Sampai saat itu,
    interface tanpa kode tetap 1.x untuk masa transisi.
+7. (2026-11-30) MQTNL2 dipakai seterusnya: pekerjaan baru hanya untuk MQTNL2. Interface tunnel
+   hanya MQTNL2, dengan kode node sebagai default (`/etc/mqtnl2/<tunnel>.code` menimpanya).
