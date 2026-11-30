@@ -46,3 +46,23 @@ export function suggestHostname(): string {
     for (const b of bytes) suffix += alphabet[b % alphabet.length];
     return `tsix-${suffix}`;
 }
+
+/** Alamat MQTNL2 hanya menerima huruf kecil. */
+export function mqtnl2Hostname(hostname: string): string {
+    return (hostname || "").trim().toLowerCase();
+}
+
+/**
+ * networkPlan(): Apa yang dilakukan installer soal jaringan MQTNL2.
+ *
+ * Instalasi baru WAJIB masuk jaringan MQTNL2; MQTNL 1.x hanya tersisa untuk
+ * kompatibilitas node lama. Kode jaringan yang sudah ada di database (installer
+ * dijalankan ulang) dipertahankan kecuali diminta lain lewat flag.
+ *
+ * @returns "ask", "keep", "new", atau kode bergabung dari flag.
+ */
+export function networkPlan(flag: string, interactive: boolean, hasExisting: boolean): string {
+    if (flag) return flag;
+    if (hasExisting) return "keep";
+    return interactive ? "ask" : "new";
+}

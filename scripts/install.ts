@@ -3,7 +3,7 @@ import { createUserAccount } from "./lib/user-account";
 import { ensureFreshAccountFiles } from "./lib/fresh-accounts";
 import { isRootLocked, populateRootfs } from "./lib/rootfs-image";
 import { hasDefaultRootPassword, rootPasswordProblem } from "./lib/default-credentials";
-import { hostnameProblem, suggestHostname } from "./lib/hostname";
+import { hostnameProblem, mqtnl2Hostname, networkPlan, suggestHostname } from "./lib/hostname";
 import * as fs from "fs";
 import * as path from "path";
 import * as readline from "readline/promises";
@@ -47,7 +47,7 @@ interface InstallOptions {
   force: boolean;
   interactive: boolean;
   writeConfig: boolean;
-  /** MQTNL2: "" = tanya (interaktif) / lewati (non-interaktif), "new" = buat, selain itu = kode bergabung. */
+  /** MQTNL2: "" = tanya (interaktif) / buat (non-interaktif), "new" = buat, selain itu = kode bergabung. */
   network: string;
 }
 
@@ -87,7 +87,7 @@ function parseArgs(argv: string[]): InstallOptions {
   --force        Overwrite an existing database (backed up automatically; development mode only)
   --defaults     Non-interactive: use all default values
   --no-config    Skip writing src/bootloader.conf and /etc/sysconfig.conf
-  --new-network          Create a new MQTNL2 network (non-interactive)
+  --new-network          Create a new MQTNL2 network (default with --defaults)
   --network-code <code>  Join an existing MQTNL2 network (code from 'tsix-net show')
 
 Mode is detected automatically:
@@ -304,6 +304,11 @@ async function main() {
     prebuilt = new BKFS(existing);
   }
 
+  // MQTNL2 wajib. Kode yang sudah ada di database dipertahankan.
+  const hasNetwork = !!prebuilt && prebuilt.ls("/etc/mqtnl2").some((f) => String(f.name).endsWith(".code"));
+  const plan = networkPlan(opts.network, opts.interactive, hasNetwork);
+  opts.network = plan === "ask" || plan === "keep" ? "" : plan;
+
   const rootPasswordRequired = PRODUCTION_MODE
     ? isRootLocked(prebuilt!)
     : !fs.existsSync(path.join(MIRROR_ROOT, "etc", "shadow"));
@@ -347,22 +352,22 @@ async function main() {
         break;
       }
 
-      // Jaringan MQTNL2 (SEC-21c): lapisan jaringan terenkripsi + terautentikasi.
-      // Kodenya disimpan di VFS (/etc/mqtnl2/<iface>.code, root 0600), bukan di
-      // sysconfig.conf. Node pertama: buat; node berikutnya: gabung dengan kode
-      // dari `sudo tsix-net show` di node pertama.
-      if (!opts.network) {
+      // Jaringan MQTNL2 (SEC-21c): lapisan jaringan terenkripsi + terautentikasi,
+      // WAJIB untuk instalasi baru. Kodenya disimpan di VFS
+      // (/etc/mqtnl2/<iface>.code, root 0600), bukan di sysconfig.conf. Node
+      // pertama: buat; node berikutnya: gabung dengan kode dari
+      // `sudo tsix-net show` di node pertama.
+      if (plan === "ask") {
         console.log(
           "[INSTALL] MQTNL2 network: nodes, ESP devices and apps that share one join code can talk;\n" +
-          "          everything else on the broker is ignored. Skip = MQTNL 1.x (no network encryption).",
+          "          everything else on the broker is ignored.",
         );
         while (true) {
-          const ans = (await prompt(rl, "Network: [c]reate new / [j]oin with a code / [s]kip", "c")).toLowerCase();
+          const ans = (await prompt(rl, "Network: [c]reate new / [j]oin with a code", "c")).toLowerCase();
           if (ans === "c" || ans === "create") {
             opts.network = "new";
             break;
           }
-          if (ans === "s" || ans === "skip") break;
           if (ans === "j" || ans === "join") {
             const code = (await prompt(rl, "Join code (tsixnet2-…)", "")).trim();
             const decoded = decodeJoinCode(code);
@@ -512,6 +517,10 @@ async function main() {
       );
       cfg.shell.defaultHostname = generated;
     }
+    if (opts.network && mqtnl2AddressProblem(cfg.shell.defaultHostname)) {
+      cfg.shell.defaultHostname = mqtnl2Hostname(cfg.shell.defaultHostname);
+      console.log(`[INSTALL] Hostname lowercased for MQTNL2: '${cfg.shell.defaultHostname}'.`);
+    }
     const host = cfg.shell.defaultHostname;
     cfg.network.interfaces.forEach((iface, i) => {
       iface.address = i === 0 ? host : `${host}_${i + 1}`;
@@ -578,17 +587,17 @@ async function main() {
       createUserAccount(bkfs, newUser, newPass);
     }
 
-    // ============ 4.6 JARINGAN MQTNL2 (OPSIONAL, SEC-21c) ============
-    let networkSummary = "MQTNL 1.x (no network encryption; enable later with 'sudo tsix-net create')";
+    // ============ 4.6 JARINGAN MQTNL2 (SEC-21c) ============
+    let networkSummary = "MQTNL2 (existing network kept)";
     if (opts.network) {
       const code = opts.network === "new" ? encodeJoinCode(generateNetworkSecret()) : opts.network;
       const decoded = decodeJoinCode(code);
       if ("error" in decoded) throw new Error(`Invalid MQTNL2 join code: ${decoded.error}`);
-      const usable = cfg.network.interfaces.filter((i) => !mqtnl2AddressProblem(i.address));
       for (const iface of cfg.network.interfaces) {
         const problem = mqtnl2AddressProblem(iface.address);
-        if (problem) console.warn(`[INSTALL] ${iface.deviceName}: ${problem} → stays on MQTNL 1.x`);
+        if (problem) throw new Error(`${iface.deviceName}: ${problem}`);
       }
+      const usable = cfg.network.interfaces;
       const cfs = codeFsFromVfs(bkfs);
       for (const iface of usable) await saveNetworkCode(cfs, iface.deviceName, code);
       const id = deriveNetwork(decoded.secret).networkIdText;

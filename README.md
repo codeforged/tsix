@@ -100,7 +100,7 @@ This project started in 2021 as a way to remotely manage home automation — lig
 | Feature            | Detail                                                                   |
 | ------------------ | ------------------------------------------------------------------------ |
 | **MQTNL Protocol** | Binary + JSON encoding, CRC32 validation, magic bytes, version handshake |
-| **MQTNL2 Network** | Optional per-interface network layer: every frame encrypted and authenticated (ChaCha20-Poly1305, key derived from a shared join code), replayed or altered frames dropped before any application sees them, duplicate-address detection. Managed with `tsix-net` (`create`, `join`, `show [--qr]`, `rotate`, `leave`); the code is stored in `/etc/mqtnl2/<iface>.code` (root 0600) |
+| **MQTNL2 Network** | Per-interface network layer, required for new installs (MQTNL 1.x is kept for backward compatibility): every frame encrypted and authenticated (ChaCha20-Poly1305, key derived from a shared join code), replayed or altered frames dropped before any application sees them, duplicate-address detection. Managed with `tsix-net` (`create`, `join`, `show [--qr]`, `rotate`, `leave`); the code is stored in `/etc/mqtnl2/<iface>.code` (root 0600) |
 | **E2E Encryption** | RSA-2048 handshake + ChaCha20-Poly1305 session encryption, with replay protection per session |
 | **Broker login**   | Username/password and TLS (`caFile`) per interface, set in `/etc/sysconfig.conf` (root 0600) |
 | **OTA Updates**    | Over-the-air firmware update via MQTNL protocol; downloads open only with a short-lived activation key |
@@ -262,7 +262,7 @@ TSIX is under active security hardening and is **not yet safe for production** o
 
 Recommended setup until these are resolved:
 
-- Put every node, ESP device (`TSIX_NETWORK_CODE`), and dashboard app on an MQTNL2 network: the installer offers to create or join one, and `tsix-net` manages it (`create`, `join`, `show`, `rotate`, `leave`).
+- Put every node, ESP device (`TSIX_NETWORK_CODE`), and dashboard app on an MQTNL2 network: new installs always create or join one (older nodes can with `tsix-net`), and `tsix-net` manages it (`create`, `join`, `show`, `rotate`, `leave`).
 - Treat the network join code, and its QR code, like a password; rotate it if it leaks.
 - Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `/etc/sysconfig.conf` (inside TSIX, root-only).
 - Give every node a unique hostname (the installer refuses common names such as `tsix`).
@@ -298,7 +298,7 @@ The installer will ask you for:
 - A regular user account and its password (optional) — it is added to the `sudo` group
 - MQTT broker address
 - Default MQTT port
-- MQTNL2 network: create a new one, join with a code (`tsixnet2-…` from `sudo tsix-net show` on another node), or skip (MQTNL 1.x, no network encryption)
+- MQTNL2 network (required): create a new one, or join with a code (`tsixnet2-…` from `sudo tsix-net show` on another node). ESP devices and dashboard apps need the same join code
 - Kernel verbose mode (y/n)
 - New database filename (development mode only — see below)
 - Root password (required when the image ships with a locked root account)
@@ -324,7 +324,7 @@ npm run tsix:install -- --path data/tsix.db       # install to a specific databa
 npm run tsix:install -- --path data/tsix.db --force   # overwrite an existing db (auto-backup)
 npm run tsix:install -- --defaults                # non-interactive, use all defaults
 npm run tsix:install -- --no-config               # skip writing bootloader.conf and /etc/sysconfig.conf
-npm run tsix:install -- --new-network             # create a new MQTNL2 network (non-interactive)
+npm run tsix:install -- --defaults --new-network  # new MQTNL2 network (the default with --defaults)
 npm run tsix:install -- --network-code <code>     # join an existing MQTNL2 network
 ```
 
