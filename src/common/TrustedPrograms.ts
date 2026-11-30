@@ -18,6 +18,8 @@
 
 export const TRUSTED_HOST_MODULES: Readonly<Record<string, readonly string[]>> = {
     "/usr/bin/tbuild": ["fs", "path", "esbuild", "os"],
+    "/usr/bin/forward": ["mqtt"],
+    "/opt/eucalyptus/eucalyptus": ["esbuild", "typescript"],
     "/sbin/transpile": ["esbuild"],
     "/sbin/apply-update": ["esbuild"],
     "/sbin/vfs-pull": ["path"],

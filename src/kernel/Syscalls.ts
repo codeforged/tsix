@@ -1804,14 +1804,10 @@ export class SyscallDispatcher {
             }
 
             case SyscallCode.REEXEC: {
-                // Re-exec replaces the current process image but keeps the PID (conceptually)
-                // In our worker model, we stop the current worker and start a new one with same PID slot info
-                const { path: appPath, args: appArgs } = args;
-                this.logger.info(`[REEXEC] Process ${pid} is replacing itself with ${appPath}`);
-
-                // We reuse the scheduler's ability to "restart" or we could implement a formal re-exec
-                // For now, let's trigger a deferred re-exec via the scheduler
-                return await this.scheduler.reexec(pid, appPath, appArgs || []);
+                // SEC-07: dulu memuat path HOST apa pun dari userland tanpa sandbox.
+                // Tidak ada program yang memakainya, jadi ditolak.
+                this.logger.warn(`[REEXEC] Rejected for PID ${pid}`);
+                throw new Error("Operation not permitted: REEXEC is disabled");
             }
 
             case SyscallCode.REPARENT: {

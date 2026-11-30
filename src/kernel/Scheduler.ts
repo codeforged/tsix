@@ -441,6 +441,8 @@ export class Scheduler {
 
             if (this.syscallHandler) {
                 try {
+                    // Identitas pemanggil = worker pengirim, bukan isi pesannya.
+                    request.pid = pcb.pid;
                     const result = await this.syscallHandler(request);
                     // Pakai `worker` (bukan pcb.worker) agar balasan tidak nyasar
                     // ke worker baru bila proses ini sudah di-reexec.

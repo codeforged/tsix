@@ -93,10 +93,16 @@ function resolveRelativeModuleId(parentId: string, request: string): string {
  */
 let programModules: Record<string, string> = {};
 
+/**
+ * Dipasang `restrictHostAPI()`. `null` = belum dikunci (bootloader memuat
+ * pustakanya sendiri). Hasil `null` = teruskan ke loader Node.
+ */
+let sandboxGate: ((request: string, parent: any) => { exports: any } | null) | null = null;
+
 if (Module && path) {
     const originalLoad = Module._load;
     const vfsCache = (workerData as any).vfsCache || {};
-    const moduleCache: Record<string, any> = {};
+    const moduleCache: Record<string, any> = Object.create(null);
     // Peta dummyFilename → module-id (`@tsix/x`, `@common/a/b`). Dipakai untuk
     // menerjemahkan import RELATIF milik modul framework (lihat
     // resolveRelativeModuleId).
@@ -192,6 +198,10 @@ if (Module && path) {
             return newMod.exports;
         }
 
+        if (sandboxGate) {
+            const gated = sandboxGate(request, parent);
+            if (gated) return gated.exports;
+        }
         return originalLoad.apply(this, arguments);
     };
 
@@ -224,6 +234,8 @@ if (typeof require !== "undefined") {
  * `rss` sengaja TIDAK dilaporkan: di dalam worker nilainya process-wide
  * (main thread + semua worker), menyesatkan untuk atribusi per-proses.
  */
+const v8Stats = typeof require !== "undefined" ? require("v8") : null;
+
 if (parentPort) {
     parentPort.on("message", (msg: any) => {
         const requestId = msg && msg.__tsixMemStatRequest;
@@ -234,7 +246,7 @@ if (parentPort) {
             const m = process.memoryUsage();
             let heapLimit = 0;
             try {
-                heapLimit = hostRequire ? hostRequire("v8").getHeapStatistics().heap_size_limit : 0;
+                heapLimit = v8Stats ? v8Stats.getHeapStatistics().heap_size_limit : 0;
             } catch (_) {
                 /* v8 opsional — 0 berarti tidak diketahui */
             }
@@ -296,69 +308,156 @@ function trySendErrorToParent(message: string) {
     }
 }
 
-// --- BASIC SANDBOXING (Educational Level) ---
-// Kita "sembunyikan" beberapa API Node.js yang berbahaya agar user-land
-// dipaksa menggunakan Syscall lewat UserLib.
-const restrictHostAPI = (_appName: string, hostModules: string[] = []) => {
-    const forbidden = (msg: string = "Security Violation: Direct Host API access is forbidden in TSIX Sandbox.") => {
-        throw new Error(msg);
-    };
+// --- SANDBOX (SEC-07, SEC-12) ---
+//
+// Semua kode di berkas ini SENGAJA tidak dipindah ke modul terpisah: berkas
+// bootloader baru tidak akan disalin oleh `apply-update` versi lama di node
+// yang diperbarui lewat TPKG, dan node itu gagal boot.
 
-    // SEC-12: dulu privileged ditentukan dari SUBSTRING NAMA aplikasi ("server",
-    // "daemon", "vfs", ...), jadi `myserver.js` buatan siapa pun ikut dapat `fs`
-    // host. Sekarang kernel yang memutuskan saat EXEC (path tepercaya + file milik
-    // root, `src/common/TrustedPrograms.ts`) dan mengirim daftar modulnya lewat
-    // workerData. Program hanya boleh memuat modul yang ada di daftar itu.
-    const allowedModules = Array.isArray(hostModules) ? hostModules.filter((m) => typeof m === "string") : [];
-    const isPrivileged = allowedModules.length > 0;
+/** Modul yang boleh dipakai semua program: tanpa akses ke host. */
+const SAFE_MODULES = [
+    "assert",
+    "assert/strict",
+    "buffer",
+    "crypto",
+    "events",
+    "path",
+    "path/posix",
+    "path/win32",
+    "punycode",
+    "querystring",
+    "stream",
+    "stream/consumers",
+    "stream/promises",
+    "string_decoder",
+    "timers",
+    "timers/promises",
+    "url",
+    "util",
+    "util/types",
+    "zlib",
+];
 
-    const privilegedRequire = (mod: string) => {
-        // Framework aliases are ALWAYS allowed, even in sandbox
-        if (
-            mod.startsWith("@tsix/") ||
-            mod.startsWith("@common/") ||
-            mod.includes("/lib/") ||
-            mod.includes("/common/")
-        ) {
-            return hijackRequire(mod);
-        }
+/** Paket npm murni yang dipakai program biasa (bcryptjs: login/passwd/sudo). */
+const SAFE_PACKAGES = ["bcryptjs", "uuid"];
 
-        if (allowedModules.includes(mod)) {
-            return hostRequire!(mod);
-        }
-        forbidden(`Security Violation: Module '${mod}' is not in the privileged allow-list.`);
-    };
+/** Anggota `process` yang memberi jalan ke host; dihapus untuk program biasa. */
+const PROCESS_ESCAPES = [
+    "_debugEnd",
+    "_debugProcess",
+    "_getActiveHandles",
+    "_getActiveRequests",
+    "_kill",
+    "_linkedBinding",
+    "abort",
+    "binding",
+    "chdir",
+    "dlopen",
+    "execve",
+    "getBuiltinModule",
+    "loadEnvFile",
+    "mainModule",
+    "report",
+];
 
-    // Sembunyikan require jika ada (tergantung module loader)
-    if (typeof require !== "undefined") {
-        (global as any).require = isPrivileged
-            ? privilegedRequire
-            : (mod: string) => {
-                  // Even in sandbox, framework cores MUST be accessible
-                  if (
-                      mod.startsWith("@tsix/") ||
-                      mod.startsWith("@common/") ||
-                      mod.includes("/lib/") ||
-                      mod.includes("/common/")
-                  ) {
-                      return hijackRequire(mod);
-                  }
-                  forbidden();
-              };
-    }
+/** Anggota statis `Module` yang memuat file host atau memasang loader. */
+const MODULE_ESCAPES = ["enableCompileCache", "findPackageJSON", "register", "registerHooks", "runMain"];
 
-    // Batasi akses process yang sensitif
-    const p = (global as any).process;
-    if (p) {
-        p.exit = forbidden;
-        p.kill = forbidden;
-        // p.env = {}; // Temporarily keep env for debugging if needed, or clear it
+const violation = (mod: unknown) =>
+    new Error(`Security Violation: Module '${String(mod)}' is not allowed in the TSIX sandbox.`);
+
+/** Hapus properti dan kunci supaya program tidak bisa memasangnya lagi. */
+const sealAway = (target: any, name: string) => {
+    try {
+        Object.defineProperty(target, name, { value: undefined, writable: false, configurable: false });
+    } catch (_) {
+        /* tidak ada / tidak bisa diubah di versi Node ini */
     }
 };
 
-// restrictHostAPI(); // Dipindahkan ke dalam main()
+/**
+ * restrictHostAPI(): Kunci pintu ke host SEBELUM baris pertama program jalan.
+ *
+ * Program biasa hanya mendapat framework, modul relatifnya sendiri, dan modul di
+ * tabel yang dimuat di sini. Setelah dikunci, loader asli Node tidak pernah
+ * dipanggil lagi untuk program itu, jadi mengubah `Module._resolveFilename`,
+ * parent palsu, atau prototype bawaan tidak membuka apa pun.
+ *
+ * Program tepercaya (kernel yang memutuskan, `src/common/TrustedPrograms.ts`)
+ * mendapat tambahan modul di daftarnya.
+ *
+ * Ini tetap pagar di dalam satu isolate V8, bukan batas proses.
+ */
+const restrictHostAPI = (hostModules: string[] = []) => {
+    if (!Module) return;
+    const allowed = Array.isArray(hostModules) ? hostModules.filter((m) => typeof m === "string") : [];
+    const isPrivileged = allowed.length > 0;
 
-// -------------------------------------------
+    // Tabel tanpa prototype: hanya yang dimasukkan di sini yang bisa keluar.
+    const table: Record<string, any> = Object.create(null);
+    const preload = (name: string, isBuiltin: boolean) => {
+        try {
+            table[name] = hostRequire!(name);
+            if (isBuiltin) table["node:" + name] = table[name];
+        } catch (_) {
+            /* modul tidak terpasang di host */
+        }
+    };
+
+    const safeCrypto = hostRequire!("crypto");
+    sealAway(safeCrypto, "setEngine"); // memuat pustaka native
+    for (const name of SAFE_MODULES) preload(name, true);
+    for (const name of SAFE_PACKAGES) preload(name, false);
+    for (const name of allowed) preload(name.replace(/^node:/, ""), Module.isBuiltin?.(name) === true);
+
+    // import() tidak lewat Module._load, jadi dijaga lewat hook resolve.
+    if (!isPrivileged) {
+        if (typeof Module.registerHooks === "function") {
+            Module.registerHooks({
+                resolve(specifier: string, context: any, nextResolve: any) {
+                    const conditions = context.conditions;
+                    for (let i = 0; i < conditions.length; i++) {
+                        if (conditions[i] === "import" && table[specifier] === undefined) throw violation(specifier);
+                    }
+                    return nextResolve(specifier, context);
+                },
+            });
+        } else {
+            console.warn("[Sandbox] Node.js < 22.15: import() of host modules is NOT blocked. Please upgrade Node.js.");
+        }
+    }
+
+    sandboxGate = (request: string, parent: any) => {
+        const found = table[request];
+        if (found !== undefined) return { exports: found };
+        // Program tepercaya: dependensi internal modul yang diizinkan.
+        const fromDependency =
+            isPrivileged && /[\\/]node_modules[\\/]/.test(String(parent?.filename ?? ""));
+        if (fromDependency) return null;
+        throw violation(request);
+    };
+
+    // Referensi hook disimpan sekarang: program bisa menimpa Module._load.
+    const guardedLoad = (Module as any)._load;
+    (global as any).require = (id: string) => guardedLoad(id, null, false);
+    (global as any).hijackRequire = (global as any).require;
+
+    const p = (global as any).process;
+    p.exit = forbidden;
+    p.kill = forbidden;
+
+    if (!isPrivileged) {
+        for (const name of PROCESS_ESCAPES) sealAway(p, name);
+        for (const name of MODULE_ESCAPES) sealAway(Module, name);
+        // Cache memuat exports modul host; _extensions membaca file host.
+        for (const key of Object.keys(Module._cache)) delete Module._cache[key];
+        for (const key of Object.keys(Module._extensions)) delete Module._extensions[key];
+    }
+};
+
+const forbidden = (): never => {
+    throw new Error("Security Violation: Direct Host API access is forbidden in TSIX Sandbox.");
+};
 
 /**
  * emitWorkerError(): Cetak pesan error load-path aplikasi ke TTY (STDOUT),
@@ -519,6 +618,9 @@ async function main() {
                 }
             }
 
+            // Kunci SEBELUM _compile: kode top-level program ikut jalan di sana.
+            restrictHostAPI(data.hostModules);
+
             // Create a new module instance with physical path (for node_modules resolution)
             const appModule = new Module(moduleFilename, module.parent);
             appModule.filename = stackFilename; // __filename shows BKFS path
@@ -607,8 +709,8 @@ async function main() {
         realExit(1);
     }
 
-    // 3. AKTIFKAN SANDBOX (Kunci pintu sebelum aplikasi berjalan)
-    restrictHostAPI(appName, data.hostModules);
+    // 3. Jalur file host (finalAppPath) dikunci di sini; jalur VFS sudah di atas.
+    if (!sandboxGate) restrictHostAPI(data.hostModules);
 
     try {
         const app = new AppClass();

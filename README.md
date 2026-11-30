@@ -258,7 +258,7 @@ TSIX is under active security hardening and is **not yet safe for production** o
 - **Dashboard PINs are short.** Dashboard handshake v2 pins the server key and limits guesses per dashboard, but the dashboard app has not had its own security review yet.
 - **Package repositories are trusted on first use**, including the project's own, until an offline official signing key is in place.
 - **NetFS** refuses to start without `--key`; a root-owned export started without `--as <user>` is still served as root.
-- **The application sandbox is not a hard boundary** between local users of the same node yet. Only give TSIX accounts to people you trust.
+- **The application sandbox is not a hard boundary.** Programs cannot load host Node modules (this needs Node.js 22.15 or newer to also cover `import()`), but they still share the host process and can open network connections directly. Only give TSIX accounts to people you trust.
 
 Recommended setup until these are resolved:
 
