@@ -1924,7 +1924,7 @@
         },
         {
             "name": "telechat",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Klien chat Telechat (TUI Cashew) + konfigurasi /etc/telechat.",
             "author": "TSIX",
             "needReboot": false,
@@ -1932,6 +1932,11 @@
                 "cashew"
             ],
             "items": [
+                {
+                    "src": "/usr/bin/telechat",
+                    "dst": "/usr/bin/telechat",
+                    "permissions": 493
+                },
                 {
                     "src": "/opt/telechat/configure.ts",
                     "dst": "/opt/telechat/configure.ts"
@@ -1949,11 +1954,16 @@
         },
         {
             "name": "telechatd",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Daemon Telechat: relay pesan multi-klien + konfigurasi /etc/telechatd.",
             "author": "TSIX",
             "needReboot": false,
             "items": [
+                {
+                    "src": "/usr/bin/telechatd",
+                    "dst": "/usr/bin/telechatd",
+                    "permissions": 493
+                },
                 {
                     "src": "/opt/telechatd/configure.ts",
                     "dst": "/opt/telechatd/configure.ts"
@@ -1971,11 +1981,16 @@
         },
         {
             "name": "tssh",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Klien SSH TSIX.",
             "author": "TSIX",
             "needReboot": false,
             "items": [
+                {
+                    "src": "/usr/bin/tssh",
+                    "dst": "/usr/bin/tssh",
+                    "permissions": 493
+                },
                 {
                     "src": "/opt/tssh/tssh.ts",
                     "dst": "/opt/tssh/tssh.ts"
@@ -1985,11 +2000,16 @@
         },
         {
             "name": "tsshd",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Daemon SSH server TSIX (dijalankan rc.local sebelum login).",
             "author": "TSIX",
             "needReboot": false,
             "items": [
+                {
+                    "src": "/usr/bin/tsshd",
+                    "dst": "/usr/bin/tsshd",
+                    "permissions": 493
+                },
                 {
                     "src": "/opt/tssh/tsshd.ts",
                     "dst": "/opt/tssh/tsshd.ts"
@@ -2016,11 +2036,16 @@
         },
         {
             "name": "mysqld",
-            "version": "1.0.0",
+            "version": "1.1.0",
             "description": "Daemon MySQL untuk TSIX: endpoint query di atas DbLib.",
             "author": "TSIX",
             "needReboot": false,
             "items": [
+                {
+                    "src": "/usr/bin/mysqld",
+                    "dst": "/usr/bin/mysqld",
+                    "permissions": 493
+                },
                 {
                     "src": "/opt/mysqld/mysqld.ts",
                     "dst": "/opt/mysqld/mysqld.ts"

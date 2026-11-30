@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-11-30
+
+### Launcher di `/usr/bin` untuk program CLI dan daemon
+
+- **Baru:** `tssh`, `tsshd`, `mysqld`, `telechat`, `telechatd` bisa dipanggil dengan
+  namanya; paket masing-masing naik ke `1.1.0`.
+- **`tsh`:** `"$@"` pada baris perintah menjadi satu argumen per argumen skrip; `-v` /
+  `--version` setelah nama skrip tidak lagi diambil tsh. Butuh `base-system` baru.
+- **Wiki:** SOP membuat paket; koreksi `download`, `key`, `metrics`, rate limit,
+  aturan mode, signature, dan isi `/etc` pada `base-system`.
+
+---
+
 ## 2026-11-26
 
 ### Dependensi, upgrade, konfirmasi skrip, `tpkgd --check`; `rollback` dihapus

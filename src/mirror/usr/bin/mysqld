@@ -1,0 +1,4 @@
+#!/bin/tsh
+# Launcher paket mysqld
+/opt/mysqld/mysqld "$@"
+exit $?

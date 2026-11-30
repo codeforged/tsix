@@ -1,0 +1,4 @@
+#!/bin/tsh
+# Launcher paket telechat
+/opt/telechat/telechat "$@"
+exit $?

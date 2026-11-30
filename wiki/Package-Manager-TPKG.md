@@ -42,9 +42,10 @@ graph LR
 | `tpkg install <pkg...> [--from <host[:port]>]`  | Ambil → verifikasi → backup → tulis → post-install (+ dependensi, dikonfirmasi) |
 | `tpkg upgrade [pkg...]`                         | Pasang versi katalog untuk paket terpasang yang lebih tua                       |
 | `tpkg remove <pkg...>`                          | Hapus file paket + sidecar `.js`; konfigurasi dikonfirmasi per berkas           |
-| `tpkg download <pkg> [--from <host[:port]>]`    | Ambil & verifikasi TANPA menulis ke VFS                                         |
+| `tpkg download <pkg> [--from <host[:port]>]`    | Ambil & verifikasi lalu simpan di `/var/cache/tpkg/bundles/` TANPA memasang     |
 | `tpkg verify <pkg> [--from <host[:port]>]`      | Periksa signature paket dari server                                             |
-| `tpkg metrics`                                  | Statistik client                                                                |
+| `tpkg key list\|add <fp> [label]\|remove <fp>`   | Kelola kunci penandatangan tepercaya (`add`/`remove` wajib root)                |
+| `tpkg metrics`                                  | Hitungan di proses yang sedang berjalan saja (tidak disimpan, jadi selalu nol)  |
 | `tpkg -v`, `tpkg --version`                     | Versi klien tpkg + protokol, versi paket `tpkg`/`base-system`, repo default     |
 | `tpkg --set-repo <host[:port]>`                 | Simpan repository default                                                       |
 
@@ -87,8 +88,8 @@ paket "tinggal pakai" untuk end user, tanpa post-install `transpile`:
   path `.ts` yang tidak ada dengan `.js`-nya (image produksi tidak punya `.ts`).
 
 Semua perintah yang **mengubah sistem** — `update`, `install`, `upgrade`, `remove`,
-`download` — **wajib root** (`sudo`). Yang boleh tanpa root: `list`, `info`,
-`verify`, `metrics`, `--set-repo`.
+`download`, serta `key add`/`key remove` — **wajib root** (`sudo`). Yang boleh tanpa root: `list`, `info`,
+`verify`, `metrics`, `key list`, `-v`.
 
 > `tpkg rollback` **sudah dihapus** (2026-11-26). Rollback hanya memulihkan `.ts`,
 > sementara sidecar `.js` hasil transpile versi baru tetap tinggal — dan karena
@@ -175,11 +176,12 @@ Empat lapis pengamanan sebelum satu byte pun ditulis:
    untuk **host mana pun** tanpa prompt: tempat kunci resmi yang ikut image rilis
    dan kunci repo yang diverifikasi operator. Kelola dengan
    `tpkg key list | add <fp> [label] | remove <fp>` (add/remove wajib root).
-3. **Signature paket** — server menandatangani digest bundle (nama, versi, skrip
-   post-install, mode file, `path+size+sha256`; bukan konten penuh) dengan kunci
+3. **Signature paket** — server menandatangani digest bundle (nama, versi, varian,
+   skrip post-install & undo, `needReboot`, mode file, `path+hostDst+size+sha256`;
+   bukan konten penuh) dengan kunci
    penandatangan paket `/etc/tpkg/signing/id_rsa`, bukan host key.
 4. **Integritas per file** — ukuran dan SHA-256 tiap file diperiksa **sebelum**
-   file itu ditulis. Hash dihitung atas byte latin1 (1 char = 1 byte), sama persis
+   satu file pun ditulis. Hash dihitung atas byte latin1 (1 char = 1 byte), sama persis
    dengan yang ditulis ke VFS — bukan utf8.
 
 Kalau salah satu gagal, instalasi dibatalkan dan pesannya menyebut file mana yang
@@ -211,7 +213,7 @@ dibobol) bisa melakukan apa saja lewat skrip ini. Karena itu tpkg **tidak**
 menjalankannya diam-diam:
 
 ```
-✅ Package installed. Post-install script: /sbin/transpile.ts
+✅ Package installed. Post-install script: /sbin/transpile.js
    args: /opt/retroterm/retroterm.ts
    (system script, not part of this package)
 Run post-install script? [y/N]:
@@ -306,8 +308,8 @@ Packages didefinisikan dalam `packages.json` di node server:
 | `isExecutable` | `true` → chmod `0o755`                                                                                                                        |
 
 Urutan penentuan mode: `permissions` → SetUID (`/bin/login|passwd|sudo` → `0o4755`)
-→ `isExecutable` → direktori eksekusi (`/bin`, `/usr/bin`, `/opt` → `0o755`;
-`/sbin` → `0o744`) → mode bawaan VFS (`0o644`). Aturan direktorinya punya **satu
+→ `isExecutable` → **hanya file `.ts`/`.js`** di direktori eksekusi (`/bin`,
+`/usr/bin`, `/usr/local/bin`, `/opt` → `0o755`; `/sbin` → `0o744`) → mode bawaan VFS (`0o644`). Aturan direktorinya punya **satu
 sumber**: `execModeForPath()` di `src/mirror/lib/TpkgProtocol.ts`, dipakai `tpkg`,
 `transpile`, `apply-update`, dan di sisi host `scripts/lib/binary-mode.ts`
 (bootstrap/install/sync/pull) — jadi hasil `tpkg install` identik dengan bootstrap.
@@ -326,8 +328,60 @@ Sidecar `.js` buatan `transpile` selalu executable (`0o755` di luar direktori ex
 `tpkgd` menolak paket yang melebihi `--max-bundle` (default **4 MB**) dengan pesan
 jelas, bukan crash/OOM. Bundle dikirim dalam satu pesan MQTNL sehingga manifest
 dengan file raksasa (ratusan MB) tidak akan tertangani — pecah paketnya atau
-gunakan `host` mount untuk file besar. Paket aplikasi TSIX pada umumnya ≤ 188 KB;
-paket base-system membawa infrastruktur host dan shared runtime yang diperlukan.
+gunakan `host` mount untuk file besar. Paket aplikasi TSIX saat ini di bawah 0,5 MB;
+`base-system` sekitar 1,3 MB karena membawa infrastruktur host dan shared runtime.
+
+---
+
+## SOP Membuat Paket
+
+1. Taruh sumber di `src/mirror/` pada path yang sama dengan tujuannya di node
+   (aplikasi: `/opt/<paket>/`, modul bersama: `/lib/`).
+2. **Buat launcher** untuk setiap program yang diketik user di terminal (lihat di
+   bawah).
+3. Daftarkan paket di `src/mirror/etc/tpkg/packages.json`: semua file (termasuk
+   launcher dan modul `/lib` yang dipakai), `depends`, dan
+   `"onAfterDownload": "/sbin/transpile.js"`.
+4. Setiap isi paket berubah, **naikkan `version`** — tanpa itu `tpkg upgrade` tidak
+   mengambilnya.
+5. Jalankan `npm run tpkg:manifest -- --dry`, lalu `npx vitest run src/mirror/lib/packages-manifest.test.ts`.
+6. Di server repo: salin file baru ke VFS, lalu `sudo tpkgd --check`.
+7. Di node uji: `sudo tpkg update && sudo tpkg install <paket>`, jalankan perintahnya
+   (dengan argumen), lalu coba `sudo tpkg remove <paket>`.
+
+### Launcher (wajib untuk program CLI dan daemon)
+
+Aplikasi di `/opt/<paket>/` tidak ada di PATH. Jangan menambah folder itu ke
+`/etc/profile`: semua file di dalamnya akan jadi perintah dan namanya bisa
+bertabrakan (mis. dua `configure.ts`). Paket membawa launcher sendiri di
+`/usr/bin/<perintah>`, **tanpa ekstensi**:
+
+```sh
+#!/bin/tsh
+# Launcher paket tssh
+/opt/tssh/tssh "$@"
+exit $?
+```
+
+Item di `packages.json` (`permissions` **wajib**: file tanpa ekstensi tidak otomatis
+executable):
+
+```json
+{ "src": "/usr/bin/tssh", "dst": "/usr/bin/tssh", "permissions": 493 }
+```
+
+- Tulis target **tanpa ekstensi** — tsh memilih `.js`, lalu `.ts`, jadi cocok untuk
+  instalasi binary maupun `--source`.
+- Nama perintah harus unik di `/bin`, `/sbin`, `/usr/bin`.
+- `exit $?` meneruskan exit code ke pemanggil.
+- Tidak perlu launcher: library, contoh/demo, helper internal (`configure.ts`), dan
+  aplikasi GUI yang dibuka lewat menu Asteracea.
+- Node harus memakai `tsh` dari `base-system` yang sudah meneruskan `"$@"` per
+  argumen. Di `tsh` lama semua argumen tergabung jadi satu.
+- Saat diketik di shell, launcher dijalankan di shell itu sendiri. Lewat `sudo` atau
+  `exec`, ada satu proses `tsh` sampai programnya selesai atau `daemonize`.
+
+Launcher yang ada: `tssh`, `tsshd`, `mysqld`, `telechat`, `telechatd`.
 
 ---
 
@@ -406,8 +460,10 @@ keluar dari root proyek.
   (`Proceed with writing to host? [y/N]`, default **tidak**; `-y` tidak berlaku).
 - `hostDst` divalidasi di **server dan klien** (`isSafeHostDst`): harus relatif,
   tanpa `..`, tanpa path absolut. Nilai yang tidak aman → paket ditolak.
-- `hostDst` **ikut ditandatangani** (masuk `bundleDigest`), jadi pihak ketiga tidak
+- `hostDst` **ikut ditandatangani** (masuk `bundleSignatureDigest`), jadi pihak ketiga tidak
   bisa membelokkan file base/kernel ke path lain walau signature tetap valid.
+- File host di-staging di `/var/lib/tpkg/stage` (milik root, mode `0700`); paket
+  yang men-staging file host di `/tmp` dipindahkan atau ditolak.
 - Backup mencakup **kedua sisi**: file VFS **dan** file host, sehingga instalasi
   yang gagal di tengah penulisan bisa mengembalikan kernel yang sudah tertimpa.
 - File host yang benar-benar baru tidak bisa dihapus otomatis (VFS tidak punya
@@ -437,11 +493,9 @@ Data milik node tidak boleh disebar ke node lain:
 | `/etc/fstab.conf`, `/etc/crontab`              | Mount & jadwal tugas per node                                              |
 | `/etc/<app>/*.json` (lantana, telechat, dst.)  | Pengaturan operator; engine update tidak boleh mengembalikannya ke default |
 
-Yang tetap dikirim dari `/etc` hanya: `profile`, `rc.local`, `motd`, `motd.json`,
-`fstab.md`, `tpkg/packages.json`.
-
-> `profile`, `rc.local`, katalog TPKG, kredensial, dan konfigurasi node-local bukan
-> bagian dari payload `base-system`; paket ini tidak menimpa pengaturan operator.
+Yang tetap dikirim `base-system` dari `/etc` hanya: `motd`, `motd.json`, dan
+`fstab.md`. `profile`, `rc.local`, katalog TPKG, kredensial, dan konfigurasi
+node-local tidak termasuk, jadi pengaturan operator tidak tertimpa.
 
 ---
 
@@ -535,8 +589,8 @@ Perilaku:
   lalu daemonize.
 - Melayani `LIST` (katalog), `INFO <pkg>` (detail), `GET_BUNDLE <pkg>` (file + signature).
 - Saran nama paket ala "did you mean" (Levenshtein) kalau paket tidak ada.
-- Rate limit per pengirim (120 permintaan/menit) → permintaan berlebih ditolak
-  `RATE_LIMITED`, bukan diam-diam.
+- Rate limit per pengirim (120 permintaan/menit). Permintaan berlebih diabaikan
+  tanpa balasan (hanya dicatat di log tpkgd), sehingga klien melihat timeout.
 - Session punya TTL 10 menit; sweep dijalankan saat idle (throttle 30 detik) sehingga
   daemon tidak menahan state mati.
 - `tpkgd --help` mencetak opsi yang tersedia; `--port` tidak valid ditolak dengan
@@ -557,8 +611,7 @@ Perilaku:
 | `… is not a function` setelah paket mengubah `/lib`     | Kernel meng-compile `/lib/*.ts` ke cache **hanya saat boot** → program memakai lib lama. Reboot; tpkg kini memperingatkan `framework libraries in /lib were updated` |
 | Masalah manifest baru ketahuan di klien                 | Jalankan `sudo tpkgd --check` di server sebelum menerbitkan                                                                                                    |
 | Fingerprint berubah                                     | Server di-reinstall/kunci diganti, atau MITM. Verifikasi dulu                                                                                                  |
-| `RATE_LIMITED`                                          | Terlalu banyak permintaan dari satu pengirim, tunggu 1 menit                                                                                                   |
-| `requires root privileges`                              | Jalankan dengan `sudo` — `base-system` dapat menulis ke host FS                                                                                                |
+| Timeout padahal server hidup                            | Mungkin kena rate limit (cek log tpkgd), tunggu 1 menit                                                                                                        |
 | Update engine tidak berefek setelah reboot              | Sidecar `.js` belum dibangun ulang → setujui post-install `/sbin/apply-update.ts`, atau jalankan manual `sudo /sbin/apply-update.ts`                           |
 | `unsafe hostDst`                                        | Manifest salah: `hostDst` harus relatif, tanpa `..`/absolut                                                                                                    |
 | Backup host gagal                                       | `syncFromHost` butuh root & file host harus bisa dibaca                                                                                                        |
@@ -566,7 +619,7 @@ Perilaku:
 
 ---
 
-Changelog: [`changelogs/tpkg.md`](changelogs/tpkg.md) (2026-11-26).
+Changelog: [`changelogs/tpkg.md`](changelogs/tpkg.md).
 
 ---
 

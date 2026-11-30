@@ -1,0 +1,4 @@
+#!/bin/tsh
+# Launcher paket tssh
+/opt/tssh/tssh "$@"
+exit $?

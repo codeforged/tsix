@@ -1,0 +1,4 @@
+#!/bin/tsh
+# Launcher paket tsshd
+/opt/tssh/tsshd "$@"
+exit $?
