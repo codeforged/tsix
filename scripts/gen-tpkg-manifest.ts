@@ -80,14 +80,6 @@ function walkAll(dir: string, base: string = ""): string[] {
     return out;
 }
 
-/** Versi engine diambil dari `src/kernel/Kernel.ts` — satu sumber kebenaran. */
-function kernelVersion(): string {
-    const src = fs.readFileSync(path.join(ROOT, "src/kernel/Kernel.ts"), "utf8");
-    const m = src.match(/private\s+version\s*:\s*string\s*=\s*"([^"]+)"/);
-    if (!m) throw new Error("versi kernel tidak ketemu di src/kernel/Kernel.ts");
-    return m[1];
-}
-
 const OPTIONAL_KERNEL_FILES = new Set([
     "devices/aux-devices/ILI9341Device.ts",
     "devices/aux-devices/LM6029Device.ts",
@@ -377,7 +369,8 @@ function main(): void {
         destinations.add(item.dst);
     }
 
-    base.version = kernelVersion();
+    // `version` TIDAK disentuh: itu versi paket (diatur di packages.json), bukan
+    // versi kernel.
     base.description = "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.";
     base.author = "TSIX";
     base.needReboot = true;

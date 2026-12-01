@@ -440,7 +440,12 @@ npm run tpkg:manifest          # rekonsiliasi base-system dan seluruh katalog
 npm run tpkg:manifest -- --dry # preview tanpa menulis
 ```
 
-Versi paket mengikuti versi kernel di `src/kernel/Kernel.ts`.
+Versi paket diatur di `packages.json` (generator tidak mengubahnya). Naikkan setiap
+kali ada file paket yang berubah, supaya `tpkg upgrade` di node melihatnya.
+
+Versi paket `base-system` **bukan** versi kernel. Versi kernel
+(`src/kernel/Kernel.ts`) hanya dinaikkan untuk perubahan di `src/kernel`,
+`src/common`, `src/userland`, atau `src/vfs`.
 
 ### Kenapa ada `hostDst`
 
