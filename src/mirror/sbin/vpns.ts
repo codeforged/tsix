@@ -186,6 +186,12 @@ export default class Vpns {
     hsFail: 0,
   };
 
+  /** Log sistem; saat `--foreground` ikut dicetak ke terminal. */
+  private async log(message: string): Promise<void> {
+    if (this.opts.foreground) await this.lib.std.print(message + "\n");
+    await this.lib.std.log(message, TAG);
+  }
+
   async execute(lib: UserLib, args: string[]): Promise<void> {
     this.lib = lib;
 
@@ -273,7 +279,7 @@ export default class Vpns {
       void this.handleEnvelope(pkt);
     };
     this.inSocket.onError = (err) =>
-      void lib.std.log(`socket error: ${err.message}`, TAG);
+      void this.log(`socket error: ${err.message}`);
 
     // Port data memakai kunci sesi (PSK statis atau kunci hasil handshake).
     try {
@@ -305,7 +311,7 @@ export default class Vpns {
         void this.handleEnvelope(pkt);
       };
       this.ctrlSocket.onError = (err) =>
-        void lib.std.log(`ctrl socket error: ${err.message}`, TAG);
+        void this.log(`ctrl socket error: ${err.message}`);
 
       try {
         await this.ctrlSocket.open();
@@ -329,9 +335,8 @@ export default class Vpns {
     // di atas, dan mulai titik ini proses hidup sebagai daemon.
     if (!this.opts.foreground) {
       await lib.shell.daemonize("MQTNL Tunnel Relay (vpns)");
-      await lib.std.log(
-        `relay siap di port ${actual}${this.opts.handshake ? ` (kontrol ${this.opts.ctrlPort})` : ""}`,
-        TAG,
+      await this.log(
+        `relay siap di port ${actual}${this.opts.handshake ? ` (kontrol ${this.opts.ctrlPort})` : ""}`
       );
     }
 
@@ -354,6 +359,11 @@ export default class Vpns {
         void this.shutdown(0);
       };
     }
+
+    // Tahan proses tetap hidup selama relay berjalan. Tanpa ini `execute()`
+    // langsung selesai dan WorkerEntry memanggil exit(0): port 9360 dilepas
+    // dan semua amplop dari klien tunnel jatuh tanpa jejak.
+    await this.inSocket.waitClosed();
   }
   /** Amplop masuk dari klien tunnel. */
   private async handleEnvelope(pkt: NetPacket): Promise<void> {
@@ -364,18 +374,16 @@ export default class Vpns {
     const frame = decodeTunnelFrame(raw);
     if (!frame) {
       this.stats.dropped++;
-      await this.lib.std.log(
-        `amplop rusak dari ${pkt.src}:${pkt.port} (${raw.length} B) — drop`,
-        TAG,
+      await this.log(
+        `amplop rusak dari ${pkt.src}:${pkt.port} (${raw.length} B) — drop`
       );
       return;
     }
 
     if (frame.hops > this.opts.maxHops) {
       this.stats.dropped++;
-      await this.lib.std.log(
-        `hops ${frame.hops} > ${this.opts.maxHops} dari ${pkt.src} — drop (anti-loop)`,
-        TAG,
+      await this.log(
+        `hops ${frame.hops} > ${this.opts.maxHops} dari ${pkt.src} — drop (anti-loop)`
       );
       return;
     }
@@ -431,18 +439,16 @@ export default class Vpns {
       );
     } catch (e: any) {
       this.stats.dropped++;
-      await this.lib.std.log(
-        `gagal meneruskan ke ${frame.dstAddress}:${frame.dstPort}: ${e.message}`,
-        TAG,
+      await this.log(
+        `gagal meneruskan ke ${frame.dstAddress}:${frame.dstPort}: ${e.message}`
       );
       return;
     }
 
     if (this.opts.trace) {
-      await this.lib.std.log(
+      await this.log(
         `→ ${pkt.src}:${frame.srcPort} ⇒ ${frame.dstAddress}:${frame.dstPort} ` +
-        `[${protoCodeToName(frame.proto)}] ${payload.length} B`,
-        TAG,
+        `[${protoCodeToName(frame.proto)}] ${payload.length} B`
       );
     }
   }
@@ -478,7 +484,7 @@ export default class Vpns {
       );
       this.stats.envelopesOut++;
     } catch (e: any) {
-      await this.lib.std.log(`gagal kirim kontrol: ${e.message}`, TAG);
+      await this.log(`gagal kirim kontrol: ${e.message}`);
     }
   }
 
@@ -521,7 +527,7 @@ export default class Vpns {
       );
 
       if (this.opts.trace) {
-        await this.lib.std.log(`HS_REQ dari ${clientAddr} → HS_ACK (nonce ${nonce.slice(0, 8)}…)`, TAG);
+        await this.log(`HS_REQ dari ${clientAddr} → HS_ACK (nonce ${nonce.slice(0, 8)}…)`);
       }
       return;
     }
@@ -530,9 +536,8 @@ export default class Vpns {
       const entry = this.nonces.get(clientAddr);
       if (!entry || Date.now() - entry.at > 60_000) {
         this.stats.hsFail++;
-        await this.lib.std.log(
-          `HS_KEY dari ${clientAddr} tanpa HS_REQ yang valid — abaikan`,
-          TAG,
+        await this.log(
+          `HS_KEY dari ${clientAddr} tanpa HS_REQ yang valid — abaikan`
         );
         return;
       }
@@ -556,9 +561,8 @@ export default class Vpns {
 
       if (!verified) {
         this.stats.hsFail++;
-        await this.lib.std.log(
-          `HS_KEY dari ${clientAddr}: tanda tangan TIDAK valid — ditolak`,
-          TAG,
+        await this.log(
+          `HS_KEY dari ${clientAddr}: tanda tangan TIDAK valid — ditolak`
         );
         return;
       }
@@ -566,9 +570,8 @@ export default class Vpns {
       const clientFp = SecurityAgent.getFingerprint(clientPublicKey).toUpperCase();
       if (this.opts.trustFingerprint && this.opts.trustFingerprint !== clientFp) {
         this.stats.hsFail++;
-        await this.lib.std.log(
-          `HS_KEY dari ${clientAddr}: fingerprint klien ${clientFp} tidak diizinkan — ditolak`,
-          TAG,
+        await this.log(
+          `HS_KEY dari ${clientAddr}: fingerprint klien ${clientFp} tidak diizinkan — ditolak`
         );
         return;
       }
@@ -590,9 +593,8 @@ export default class Vpns {
       );
 
       this.stats.hsOk++;
-      await this.lib.std.log(
-        `✅ klien ${clientAddr} terautentikasi (fp ${clientFp}) — kunci sesi dibagikan`,
-        TAG,
+      await this.log(
+        `✅ klien ${clientAddr} terautentikasi (fp ${clientFp}) — kunci sesi dibagikan`
       );
       return;
     }
@@ -642,9 +644,8 @@ export default class Vpns {
       void this.forwardReply(session, reply);
     };
     sock.onError = (err) => {
-      void this.lib.std.log(
-        `sesi ${session.dstAddr}:${session.dstPort} error: ${err.message}`,
-        TAG,
+      void this.log(
+        `sesi ${session.dstAddr}:${session.dstPort} error: ${err.message}`
       );
     };
 
@@ -659,10 +660,9 @@ export default class Vpns {
     this.stats.sessionsCreated++;
 
     if (this.opts.trace) {
-      await this.lib.std.log(
+      await this.log(
         `+ sesi ${pkt.src}:${frame.srcPort} ⇒ ${frame.dstAddress}:${frame.dstPort} ` +
-        `via NPR ${sock.port}`,
-        TAG,
+        `via NPR ${sock.port}`
       );
     }
     return session;
@@ -702,14 +702,13 @@ export default class Vpns {
       this.stats.envelopesOut++;
       this.stats.bytesOut += envelope.length;
     } catch (e: any) {
-      await this.lib.std.log(`gagal kirim balasan: ${e.message}`, TAG);
+      await this.log(`gagal kirim balasan: ${e.message}`);
     }
 
     if (this.opts.trace) {
-      await this.lib.std.log(
+      await this.log(
         `← ${reply.src}:${reply.port} ⇒ ${session.clientAddr}:${session.clientPort} ` +
-        `[${protoCodeToName(session.proto)}] ${payload.length} B`,
-        TAG,
+        `[${protoCodeToName(session.proto)}] ${payload.length} B`
       );
     }
   }
@@ -729,7 +728,7 @@ export default class Vpns {
       });
     } catch (e: any) {
       this.stats.dropped++;
-      void this.lib.std.log(`encode amplop gagal: ${e.message}`, TAG);
+      void this.log(`encode amplop gagal: ${e.message}`);
       return null;
     }
   }
@@ -768,9 +767,8 @@ export default class Vpns {
     } catch (_) {
       /* NACK bersifat best-effort */
     }
-    void this.lib.std.log(
-      `NACK → ${clientAddr}:${frame.srcPort} (${reason})`,
-      TAG,
+    void this.log(
+      `NACK → ${clientAddr}:${frame.srcPort} (${reason})`
     );
   }
 
@@ -784,10 +782,9 @@ export default class Vpns {
       this.sessions.delete(key);
       this.stats.sessionsExpired++;
       s.sock.close().catch(() => { });
-      void this.lib.std.log(
+      void this.log(
         `- sesi ${s.clientAddr}:${s.clientPort} ⇒ ${s.dstAddr}:${s.dstPort} ` +
-        `expired (${s.packetsOut}↑ ${s.packetsIn}↓)`,
-        TAG,
+        `expired (${s.packetsOut}↑ ${s.packetsIn}↓)`
       );
     }
   }
@@ -807,18 +804,28 @@ export default class Vpns {
     }
     this.sessions.clear();
 
+    // Log SEBELUM inSocket ditutup: menutupnya melepas `waitClosed()` di
+    // execute(), dan proses bisa langsung exit sebelum statistik tercatat.
+    await this.log(
+      `vpns berhenti — ${this.stats.envelopesIn} masuk / ${this.stats.envelopesOut} keluar, ` +
+      `${this.stats.sessionsCreated} sesi, ${this.stats.dropped} drop, ${this.stats.nackSent} NACK`
+    );
+
+    try {
+      await this.ctrlSocket?.close();
+    } catch (_) {
+      /* ignore */
+    }
+
+    if (code !== 0) {
+      await this.lib.shell.exit(code);
+      return;
+    }
+
     try {
       await this.inSocket?.close();
     } catch (_) {
       /* ignore */
     }
-
-    await this.lib.std.log(
-      `vpns berhenti — ${this.stats.envelopesIn} masuk / ${this.stats.envelopesOut} keluar, ` +
-      `${this.stats.sessionsCreated} sesi, ${this.stats.dropped} drop, ${this.stats.nackSent} NACK`,
-      TAG,
-    );
-
-    if (code !== 0) await this.lib.shell.exit(code);
   }
 }

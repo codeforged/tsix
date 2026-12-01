@@ -1709,6 +1709,42 @@ describe("SyscallDispatcher (A1)", () => {
                 delete kernel.devices.smqtnl1;
             }
         });
+
+        it("socket yang di-bind SESUDAH ganti default memakai driver baru, tanpa reboot", async () => {
+            const pcb = createTestProcess();
+            const cfg = Config.get();
+            const previous = cfg.network.defaultDevice;
+            const fake = (name: string) => {
+                const dev: any = Object.create(SimpleMQTNLDriver.prototype);
+                Object.assign(dev, { name, localAddress: name, registerHandler: vi.fn(), bindProcess: vi.fn() });
+                return dev;
+            };
+            kernel.devices.smqtnl0 = fake("smqtnl0");
+            kernel.devices.smqtnltun0 = fake("smqtnltun0");
+            let port = 40000;
+            kernel.getPortManager = () => ({ allocatePort: () => true, allocateRandomPort: () => ++port });
+
+            const boundDriver = async () => {
+                const fd = await dispatcher.dispatch(pcb.pid, SyscallCode.SOCKET, null);
+                await dispatcher.dispatch(pcb.pid, SyscallCode.BIND, { fd, port: 0 });
+                return (pcb.fdTable[fd] as any).device.driver.name;
+            };
+
+            try {
+                cfg.network.defaultDevice = "smqtnl0";
+                expect(await boundDriver()).toBe("smqtnl0");
+
+                await dispatcher.dispatch(pcb.pid, SyscallCode.SET_NET_DEFAULT, { deviceName: "smqtnltun0" });
+                expect(await boundDriver()).toBe("smqtnltun0");
+
+                await dispatcher.dispatch(pcb.pid, SyscallCode.SET_NET_DEFAULT, { deviceName: "smqtnl0" });
+                expect(await boundDriver()).toBe("smqtnl0");
+            } finally {
+                cfg.network.defaultDevice = previous;
+                delete kernel.devices.smqtnl0;
+                delete kernel.devices.smqtnltun0;
+            }
+        });
     });
 
     // ============================================================
