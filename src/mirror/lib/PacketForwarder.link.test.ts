@@ -37,6 +37,15 @@ afterEach(() => {
 });
 
 describe("PacketForwarder — koneksi broker", () => {
+    it("quiet: tidak mencetak apa pun ke console", async () => {
+        await new PacketForwarder("a.local", "b.local", { quiet: true }).startForward();
+        for (const c of clients) {
+            c.emit("connect");
+            c.emit("close");
+        }
+        expect(lines).toEqual([]);
+    });
+
     it("memakai keepalive 15 detik di kedua broker", async () => {
         await new PacketForwarder("a.local", "b.local").startForward();
         expect(clients.map((c) => c.options?.keepalive)).toEqual([15, 15]);

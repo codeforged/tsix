@@ -215,7 +215,15 @@ export class PacketForwarder {
   private publishedToB = new EchoGuard();
   private echoDropped: number = 0;
 
-  constructor(brokerA: string, brokerB: string, options: { networkIds?: string[] } = {}) {
+  /** `quiet`: tidak mencetak apa pun ke console (statistik tetap dihitung). */
+  private readonly quiet: boolean;
+
+  private print(level: "log" | "warn" | "error", message: string): void {
+    if (!this.quiet) console[level](message);
+  }
+
+  constructor(brokerA: string, brokerB: string, options: { networkIds?: string[]; quiet?: boolean } = {}) {
+    this.quiet = options.quiet === true;
     this.networkIds = options.networkIds ?? [];
     for (const id of this.networkIds) {
       if (!NETWORK_ID.test(id)) throw new Error(`invalid networkId '${id}'`);
@@ -239,7 +247,7 @@ export class PacketForwarder {
     this.firewallLastBlock = null;
 
     if (fw) {
-      console.log(`[PacketForwarder] Firewall: ${fw.path} — ${fw.active ? "AKTIF" : "non-aktif"} ${fw.summary()}`);
+      this.print("log", `[PacketForwarder] Firewall: ${fw.path} — ${fw.active ? "AKTIF" : "non-aktif"} ${fw.summary()}`);
     }
   }
 
@@ -280,16 +288,16 @@ export class PacketForwarder {
       });
 
       this.clientA.on("error", (e) =>
-        console.error(`[Broker A] Error: ${e.message}`),
+        this.print("error", `[Broker A] Error: ${e.message}`),
       );
       this.clientB.on("error", (e) =>
-        console.error(`[Broker B] Error: ${e.message}`),
+        this.print("error", `[Broker B] Error: ${e.message}`),
       );
 
       this.isRunning = true;
       return true;
     } catch (e: any) {
-      console.error(`[PacketForwarder] Start failed: ${e.message}`);
+      this.print("error", `[PacketForwarder] Start failed: ${e.message}`);
       return false;
     }
   }
@@ -307,19 +315,19 @@ export class PacketForwarder {
     client.on("connect", () => {
       up = true;
       if (downSince === null) {
-        console.log(`[PacketForwarder] Connected to ${label}: ${url}`);
+        this.print("log", `[PacketForwarder] Connected to ${label}: ${url}`);
         return;
       }
       const seconds = Math.round((Date.now() - downSince) / 1000);
       downSince = null;
-      console.log(`[PacketForwarder] ${stamp()} Reconnected to ${label}: ${url} (down ${seconds}s)`);
+      this.print("log", `[PacketForwarder] ${stamp()} Reconnected to ${label}: ${url} (down ${seconds}s)`);
     });
 
     client.on("close", () => {
       if (!up || !this.isRunning) return;
       up = false;
       downSince = Date.now();
-      console.warn(`[PacketForwarder] ${stamp()} Disconnected from ${label}: ${url}`);
+      this.print("warn", `[PacketForwarder] ${stamp()} Disconnected from ${label}: ${url}`);
     });
   }
 
@@ -366,7 +374,7 @@ export class PacketForwarder {
       if (!verdict.allowed) {
         this.firewallBlocked++;
         this.firewallLastBlock = `${direction} ${header.srcAddress}:${header.srcPort} → ${header.dstAddress}:${header.dstPort} — ${verdict.reason}`;
-        console.warn(`[FW BLOCK] ${this.firewallLastBlock}`);
+        this.print("warn", `[FW BLOCK] ${this.firewallLastBlock}`);
         return;
       }
     }
@@ -395,7 +403,7 @@ export class PacketForwarder {
         // Periodic reporting
         const total = this.packetsAtoB + this.packetsBtoA;
         if (total % 100 === 0) {
-          console.log(
+          this.print("log", 
             `[PacketForwarder] Bridged: A->B: ${this.packetsAtoB} pkts, B->A: ${this.packetsBtoA} pkts`,
           );
         }
@@ -551,12 +559,12 @@ export class PacketForwarder {
         await new Promise<void>((r) => this.clientB!.end(false, () => r()));
 
       this.isRunning = false;
-      console.log(
+      this.print("log", 
         `[PacketForwarder] Bridge stopped. Stats: A->B: ${this.packetsAtoB}, B->A: ${this.packetsBtoA}`,
       );
       return true;
     } catch (e: any) {
-      console.error(`[PacketForwarder] Stop failed: ${e.message}`);
+      this.print("error", `[PacketForwarder] Stop failed: ${e.message}`);
       return false;
     }
   }

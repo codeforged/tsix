@@ -9,6 +9,7 @@ import { Firewall, FIREWALL_DEFAULT_PATH } from "@tsix/Firewall";
  *
  * Syntax:
  *   forward -s <broker_a> -d <broker_b>    # Bridge two brokers
+ *   forward -s <a> -d <b> -q                # Tanpa log ke console (--quiet)
  *   forward --start                         # Cek status bridge
  *   forward --stop                          # Stop bridge (PID file + SIGTERM)
  *   forward --top                           # Monitor real-time stats
@@ -39,6 +40,12 @@ export default class main {
     const hasTop = args.includes("--top") || args.includes("-top");
     const sourceIdx = args.indexOf("-s");
     const destIdx = args.indexOf("-d");
+    // `-q` saat menjalankan bridge: tanpa info startup dan tanpa log paket/koneksi.
+    // Error dan peringatan aturan firewall tetap ditampilkan.
+    const quiet = args.includes("-q") || args.includes("--quiet");
+    const info = async (text: string): Promise<void> => {
+      if (!quiet) await lib.std.print(text);
+    };
 
     const statsFile = "/tmp/forward.stats";
     const pidFile = "/tmp/forward.pid";
@@ -165,15 +172,13 @@ export default class main {
         return;
       }
 
-      await lib.std.print(
-        `Establishing Broker Bridge: ${brokerA} <-> ${brokerB}\n`,
-      );
+      await info(`Establishing Broker Bridge: ${brokerA} <-> ${brokerB}\n`);
 
       // Firewall dimuat SEBELUM bridge jalan supaya aturan sudah berlaku untuk
       // paket pertama. Berkas tidak ada = firewall non-aktif (perilaku lama).
       const firewall = fwDisabled ? null : await this.loadFirewall(lib, fwPath);
       if (firewall) {
-        await lib.std.print(
+        await info(
           `🔥 Firewall: ${firewall.path} — ${firewall.active ? "AKTIF" : "non-aktif"}` +
             `${firewall.active ? ` (${firewall.summary()})` : ""}\n`,
         );
@@ -181,17 +186,17 @@ export default class main {
           await lib.std.print(`   ⚠️  ${w}\n`);
         }
       } else {
-        await lib.std.print("🔥 Firewall: dimatikan (--no-fw)\n");
+        await info("🔥 Firewall: dimatikan (--no-fw)\n");
       }
 
       for (const id of networks.ids) {
-        await lib.std.print(`🔒 MQTNL2 network: ${id}\n`);
+        await info(`🔒 MQTNL2 network: ${id}\n`);
       }
       if (networks.ids.length === 0) {
         await lib.std.print("⚠️  No MQTNL2 network: only MQTNL 1.x is bridged (use --network <id>).\n");
       }
 
-      globalForwarder = new PacketForwarder(brokerA, brokerB, { networkIds: networks.ids });
+      globalForwarder = new PacketForwarder(brokerA, brokerB, { networkIds: networks.ids, quiet });
       globalForwarder.setFirewall(firewall);
       const success = await globalForwarder.startForward();
 
@@ -200,10 +205,10 @@ export default class main {
 
         const stats = globalForwarder.getStats();
         if (stats.isRunning) {
-          await lib.std.print(
+          await info(
             `✅ Broker Bridge is ACTIVE between ${stats.brokerA} and ${stats.brokerB}\n`,
           );
-          await lib.std.print(
+          await info(
             "Running in background. Use 'forward --top' to monitor, 'forward --stop' to stop.\n",
           );
 
@@ -462,6 +467,7 @@ export default class main {
     await lib.std.print(
       "        --network <id>    # MQTNL2 network to bridge (default: this node's; see 'ifconfig')\n",
     );
+    await lib.std.print("        -q, --quiet       # Jalankan bridge tanpa log ke console\n");
     await lib.std.print("        forward --start   # Cek status bridge\n");
     await lib.std.print("        forward --stop    # Stop bridge\n");
     await lib.std.print(
