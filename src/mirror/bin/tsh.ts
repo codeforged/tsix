@@ -1276,7 +1276,7 @@ export class main implements IProgram {
      */
     private async completeCommandName(lastWord: string): Promise<string[]> {
         const result: string[] = [];
-        const builtIns = ["cd", "exit", "help", "version", "export", "echo", "history", "read"];
+        const builtIns = ["cd", "exit", "help", "version", "export", "echo", "history", "read", "source"];
         builtIns.forEach((b) => {
             if (b.startsWith(lastWord)) result.push(b + " ");
         });
@@ -1311,60 +1311,41 @@ export class main implements IProgram {
         }
     }
 
+    /**
+     * sourceProfile(): Source `/etc/profile` lalu `~/.tsixrc`, seperti di Linux:
+     * skrip shell biasa, tanpa shebang maupun bit x. Kesalahan di dalamnya hanya
+     * dilaporkan, supaya profile yang rusak tidak mengunci login.
+     */
     private async sourceProfile() {
-        // Source system-wide profile
-        try {
-            const profile = await this.fs.readFile("/etc/profile");
-            if (profile) {
-                const lines = profile
-                    .split("\n")
-                    .map((l) => l.trim())
-                    .filter((l) => l && !l.startsWith("#"));
-                for (const line of lines) {
-                    if (line.startsWith("export ")) {
-                        const rest = line.substring(7); // remove "export "
-                        const eqIdx = rest.indexOf("=");
-                        if (eqIdx > 0) {
-                            const name = rest.substring(0, eqIdx).trim();
-                            const value = rest.substring(eqIdx + 1).trim();
-                            await this.shell.setenv(name, value);
-                        }
-                    } else if (line.startsWith("echo ")) {
-                        const msg = line.substring(5).replace(/^["']|["']$/g, "");
-                        await this.std.print(msg + "\n");
-                    }
-                }
+        const home = (await this.shell.getenv("HOME")) || "/root";
+        for (const path of ["/etc/profile", home + "/.tsixrc"]) {
+            const content = await this.fs.readFile(path).catch(() => null);
+            if (!content) continue;
+            try {
+                const output = await this.sourceFile(path);
+                if (output) await this.std.print(output + "\n");
+            } catch (e: any) {
+                await this.std.print(`-${this.name}: ${path}: ${e?.message ?? e}\n`);
             }
-        } catch (e) {
-            /* no /etc/profile */
         }
+    }
 
-        // Source user profile (~/.tsixrc)
+    /**
+     * sourceFile(): Jalankan berkas di shell ini (builtin `source` / `.`), jadi
+     * `export`, variabel, dan `cd` tetap berlaku sesudahnya. `exit` di dalamnya
+     * hanya menghentikan berkas itu, tidak menutup shell.
+     */
+    private async sourceFile(path: string, args: string[] = []): Promise<string> {
+        if (this.scriptDepth >= 16) throw new Error("skrip bersarang terlalu dalam (maksimum 16)");
+
+        const savedArgs = this.scriptArgs;
+        const savedExitCode = this.scriptExitCode;
+        if (args.length > 0) this.scriptArgs = [savedArgs[0] ?? this.name, ...args];
         try {
-            const home = (await this.shell.getenv("HOME")) || "/root";
-            const rcFile = await this.fs.readFile(home + "/.tsixrc");
-            if (rcFile) {
-                const lines = rcFile
-                    .split("\n")
-                    .map((l) => l.trim())
-                    .filter((l) => l && !l.startsWith("#"));
-                for (const line of lines) {
-                    if (line.startsWith("export ")) {
-                        const rest = line.substring(7);
-                        const eqIdx = rest.indexOf("=");
-                        if (eqIdx > 0) {
-                            const name = rest.substring(0, eqIdx).trim();
-                            const value = rest.substring(eqIdx + 1).trim();
-                            await this.shell.setenv(name, value);
-                        }
-                    } else if (line.startsWith("echo ")) {
-                        const msg = line.substring(5).replace(/^["']|["']$/g, "");
-                        await this.std.print(msg + "\n");
-                    }
-                }
-            }
-        } catch (e) {
-            /* no ~/.tsixrc */
+            return await this.runScriptFile(path);
+        } finally {
+            this.scriptArgs = savedArgs;
+            this.scriptExitCode = savedExitCode;
         }
     }
 
@@ -1653,6 +1634,7 @@ export class main implements IProgram {
                 "           di skrip: $0, $1..$9, $@, $#, komentar '#', '\\' untuk sambung baris\n" +
                 "           kontrol: if/elif/else, for, while, case, $(...), &&/||, VAR=nilai\n" +
                 "Builtin  : waitfile <path> [ms]     — tunggu file muncul (kesiapan daemon)\n" +
+                "           source <file> | . <file> — jalankan di shell ini (tanpa bit x)\n" +
                 "           read [-p prompt] [VAR]   — baca input dari TTY/user\n" +
                 "Console  : akhiri baris dengan '\\' lalu Enter untuk menyambung perintah";
             exitCode = 0;
@@ -1679,11 +1661,24 @@ export class main implements IProgram {
                 result = "Usage: export NAME=VALUE";
                 exitCode = 1;
             } else {
-                const pair = args[0].split("=");
-                if (pair.length === 2) {
-                    await this.setEnv(pair[0], pair[1]);
-                    exitCode = 0;
-                } else {
+                // `export NAMA` tanpa nilai: tidak ada yang perlu dilakukan,
+                // semua variabel shell sudah diwariskan.
+                for (const arg of args) {
+                    const eq = arg.indexOf("=");
+                    if (eq === 0) exitCode = 1;
+                    else if (eq > 0) await this.setEnv(arg.slice(0, eq), arg.slice(eq + 1));
+                }
+            }
+        } else if (cmd === "source" || cmd === ".") {
+            if (args.length === 0) {
+                result = `-${this.name}: ${cmd}: butuh nama berkas`;
+                exitCode = 2;
+            } else {
+                try {
+                    result = await this.sourceFile(args[0], args.slice(1));
+                    exitCode = parseInt((await this.shell.getenv("?")) ?? "0", 10) || 0;
+                } catch (e: any) {
+                    result = `-${this.name}: ${args[0]}: ${e?.message ?? e}`;
                     exitCode = 1;
                 }
             }

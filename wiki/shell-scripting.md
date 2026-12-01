@@ -94,8 +94,13 @@ COUNTER=$(expr $COUNTER + 1)
 LANG=C sort /etc/hosts                # VAR=nilai di depan perintah (bentuk prefix)
 ```
 
-`/etc/profile` (system-wide) dan `~/.tsixrc` (per-user) di-source saat shell start.
-Keduanya hanya mengenali baris `export NAME=VALUE` dan `echo ...`.
+`/etc/profile` (system-wide) dan `~/.tsixrc` (per-user) di-source saat shell
+interaktif start. Keduanya skrip shell biasa (`if`, `$VAR`, kutip, perintah),
+tanpa perlu shebang atau bit x. Skrip yang dijalankan (`tsh skrip.sh`,
+`rc.local`) **tidak** membaca keduanya.
+
+`source <file>` atau `. <file>` menjalankan berkas di shell yang sedang berjalan.
+`exit` di berkas yang di-source hanya menghentikan berkas itu.
 
 ---
 
