@@ -45,7 +45,7 @@ import { std } from "@tsix/Application";
 export class Kernel {
     // Versi kernel saat ini
     private codename: string = "Dinawari";
-    private version: string = "0.4.0.20261129.4";
+    private version: string = "0.4.0.20261201.2";
 
     public getCodename(): string {
         return this.codename;

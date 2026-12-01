@@ -30,11 +30,11 @@ import {
 
 /**
  * Versi klien tpkg (yang dicetak `tpkg -v`). Naikkan setiap kali perilaku klien
- * berubah. 1.2.0 = bundle diunduh per potongan (gzip, potongan hilang diulang).
+ * berubah. 1.3.0 = `-q`/`--yes-all`. 1.2.0 = bundle diunduh per potongan (gzip, potongan hilang diulang).
  * 1.1.0 = dependensi, upgrade, konfirmasi skrip, conffile `/etc`,
  * `rollback` dihapus.
  */
-const TPKG_CLIENT_VERSION = "1.2.0";
+const TPKG_CLIENT_VERSION = "1.3.0";
 
 /** Penanda image (ditulis `twrapper --no-mirror`), gaya /etc/os-release. */
 const RELEASE_PATH = "/etc/tsix-release";
@@ -100,6 +100,8 @@ interface CliOptions {
     force: boolean;
     /** `-y` / `--yes`: jawab "ya" untuk konfirmasi biasa (BUKAN fingerprint & tulis-host). */
     yes: boolean;
+    /** `-q` / `--yes-all`: `--yes` plus tulis-host. Fingerprint repo baru tetap ditanyakan. */
+    yesAll: boolean;
     /** `--no-scripts`: jangan jalankan post-install / undo script. */
     noScripts: boolean;
     /** `--no-deps`: abaikan `depends`. */
@@ -334,6 +336,7 @@ export class Main {
             names: [],
             force: false,
             yes: false,
+            yesAll: false,
             noScripts: false,
             noDeps: false,
             source: false,
@@ -344,6 +347,7 @@ export class Main {
             if (a === "--from") opts.from = rest[++i];
             else if (a === "--force") opts.force = true;
             else if (a === "-y" || a === "--yes") opts.yes = true;
+            else if (a === "-q" || a === "--yes-all") opts.yes = opts.yesAll = true;
             else if (a === "--no-scripts") opts.noScripts = true;
             else if (a === "--no-deps") opts.noDeps = true;
             else if (a === "--source") opts.source = true;
@@ -371,6 +375,7 @@ export class Main {
         await p("  tpkg --set-repo <host[:port]>       - Set default repository\n");
         await p("\nOptions:\n");
         await p("  -y, --yes        Answer yes to confirmations (not to repo fingerprint / host FS writes)\n");
+        await p("  -q, --yes-all    Like --yes, and also approve host FS writes (not a new repo fingerprint)\n");
         await p("  --no-scripts     Do not run post-install / undo scripts\n");
         await p("  --no-deps        Ignore package dependencies\n");
         await p("  --source         Get TypeScript sources (default: prebuilt .js for end users)\n");
@@ -1133,9 +1138,9 @@ export class Main {
 
         // Paket yang menyentuh HOST FS sangat berbahaya (bisa mengganti kernel),
         // jadi minta konfirmasi eksplisit walau sudah root. Default = TIDAK.
-        // Sengaja TIDAK ikut `--yes`.
+        // Sengaja TIDAK ikut `--yes`; hanya `-q` (diminta eksplisit) yang menjawabnya.
         if (hostFiles.length > 0) {
-            if (!(await this.confirmHostWrite(pkgName, hostFiles))) {
+            if (!(await this.confirmHostWrite(pkgName, hostFiles, opts))) {
                 await this.lib.std.print("❌ Installation aborted — nothing was written.\n");
                 return false;
             }
@@ -1456,7 +1461,7 @@ export class Main {
      * Menampilkan daftar (maks 10 + sisanya) penting: operator harus tahu bahwa
      * ini bukan sekadar memasang app, tapi menulis ke luar VFS.
      */
-    private async confirmHostWrite(pkgName: string, hostFiles: TpkgBundleFile[]): Promise<boolean> {
+    private async confirmHostWrite(pkgName: string, hostFiles: TpkgBundleFile[], opts: CliOptions): Promise<boolean> {
         await this.lib.std.print(
             `\n\x1b[1;33m⚠️  Package '${pkgName}' writes to the HOST FS (${hostFiles.length} file(s)).\x1b[0m\n`,
         );
@@ -1468,7 +1473,12 @@ export class Main {
             await this.lib.std.print(`   … and ${hostFiles.length - 10} more file(s)\n`);
         }
 
-        const answer = await this.lib.std.read("\nProceed with writing to host? [y/N]: ");
+        const prompt = "\nProceed with writing to host? [y/N]: ";
+        if (opts.yesAll) {
+            await this.lib.std.print(`${prompt}y (-q)\n`);
+            return true;
+        }
+        const answer = await this.lib.std.read(prompt);
         return answer.toLowerCase().trim() === "y";
     }
 

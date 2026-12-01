@@ -54,6 +54,7 @@ Opsi umum:
 | Opsi           | Fungsi                                                                                  |
 | -------------- | --------------------------------------------------------------------------------------- |
 | `-y`, `--yes`  | Jawab "ya" untuk konfirmasi biasa. **Tidak** berlaku untuk fingerprint repo & tulis-host |
+| `-q`, `--yes-all` | Seperti `--yes`, **ditambah** tulis-host (untuk paste beberapa perintah). Fingerprint repo baru tetap ditanyakan |
 | `--no-scripts` | Jangan jalankan skrip post-install / undo                                               |
 | `--no-deps`    | Abaikan `depends`                                                                       |
 | `--force`      | Pasang ulang walau versi lokal sama/lebih baru                                          |

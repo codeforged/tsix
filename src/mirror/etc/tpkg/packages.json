@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.4.0.20261129.4",
+            "version": "0.4.0.20261201.2",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -865,7 +865,7 @@
         },
         {
             "name": "tpkg",
-            "version": "1.2.0",
+            "version": "1.3.0",
             "description": "Layanan server repository TPKG: daemon tpkgd, bootstrap demo, alat debug dan katalog. Klien tpkg tersedia di base-system.",
             "author": "TSIX",
             "needReboot": false,

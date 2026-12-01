@@ -592,6 +592,41 @@ describe("TPKG end-to-end (P2)", { timeout: 30_000 }, () => {
         expect(backups).toHaveLength(1);
     });
 
+    it("P2.12a -q menyetujui tulis-host; -y tidak; fingerprint baru tetap ditanyakan", async () => {
+        setupServer(world, {
+            name: "engine",
+            version: "9.9.9",
+            onAfterDownload: undefined,
+            items: [{ src: "/opt/k/Kernel.ts", dst: "/opt/k/Kernel.ts", hostDst: "src/kernel/Kernel.ts" }],
+        });
+        world.fs(world.serverNode).files.set("/opt/k/Kernel.ts", "// kernel baru");
+        world.hostFiles.set("src/kernel/Kernel.ts", "// kernel LAMA");
+        await boot();
+        const run = (flag: string) =>
+            new TpkgClient().execute(world.makeLib(world.clientNode) as any, ["install", "engine", flag, "--from", "server"]);
+
+        // Repo belum dikenal: -q pun tidak menerimanya sendiri.
+        world.answers = ["n"];
+        await run("-q");
+        expect(world.answers).toEqual([]);
+        expect(world.hostFiles.get("src/kernel/Kernel.ts")).toBe("// kernel LAMA");
+
+        // -y: fingerprint diterima manual, tulis-host masih ditanya dan ditolak.
+        world.answers = ["y", "n"];
+        world.prints.length = 0;
+        await run("-y");
+        expect(world.answers).toEqual([]);
+        expect(world.hostFiles.get("src/kernel/Kernel.ts")).toBe("// kernel LAMA");
+
+        // -q: tulis-host disetujui tanpa membaca jawaban (fingerprint sudah dipercaya).
+        world.answers = ["n"];
+        world.prints.length = 0;
+        await run("-q");
+        expect(out(world)).toMatch(/writes to the HOST FS/);
+        expect(world.answers).toEqual(["n"]);
+        expect(world.hostFiles.get("src/kernel/Kernel.ts")).toBe("// kernel baru");
+    });
+
     // SEC-28: staging file host tidak boleh di /tmp (1777, bisa ditulis user mana pun).
     it("P2.12b staging file host dipindah dari /tmp ke direktori khusus root", async () => {
         setupServer(world, {
