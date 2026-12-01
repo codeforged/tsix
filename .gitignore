@@ -119,3 +119,6 @@ distro/
 .mqtnl2-state/
 # Kode jaringan MQTNL2 tinggal di VFS (system.db); jangan pernah ikut src/mirror.
 src/mirror/etc/mqtnl2/
+
+# Klon repo lantana-dashboard (punya git sendiri)
+/flutter/
