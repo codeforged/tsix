@@ -13,6 +13,7 @@ describe("trustedHostModules (SEC-12, K-12)", () => {
         expect(trustedHostModules("/opt/dome/dome.js", rootFile())).toEqual(["esbuild"]);
         expect(trustedHostModules("/opt/mysqld/mysqld.js", rootFile())).toEqual(["mysql2", "mysql2/promise"]);
         expect(trustedHostModules("/opt/plcd/launcher.js", rootFile())).toEqual(["path", "module", "esbuild"]);
+        expect(trustedHostModules("/opt/novatalk-bot/novatalk-bot.js", rootFile())).toEqual(["@google/genai"]);
     });
 
     it("nama mirip di luar daftar tidak dapat apa-apa (dulu cukup mengandung 'server'/'daemon')", () => {

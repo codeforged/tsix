@@ -2008,6 +2008,29 @@
             "onAfterDownload": "/sbin/transpile.js"
         },
         {
+            "name": "novatalk-bot",
+            "version": "1.0.0",
+            "description": "AI bot (Gemini) that joins a TeleChat room as a member, run as a daemon.",
+            "author": "TSIX",
+            "needReboot": false,
+            "items": [
+                {
+                    "src": "/usr/bin/novatalk-bot",
+                    "dst": "/usr/bin/novatalk-bot",
+                    "permissions": 493
+                },
+                {
+                    "src": "/opt/novatalk-bot/novatalk-bot.ts",
+                    "dst": "/opt/novatalk-bot/novatalk-bot.ts"
+                },
+                {
+                    "src": "/lib/telechat-client.ts",
+                    "dst": "/lib/telechat-client.ts"
+                }
+            ],
+            "onAfterDownload": "/sbin/transpile.js"
+        },
+        {
             "name": "tssh",
             "version": "1.1.0",
             "description": "Klien SSH TSIX.",

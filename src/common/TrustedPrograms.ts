@@ -26,6 +26,8 @@ export const TRUSTED_HOST_MODULES: Readonly<Record<string, readonly string[]>> =
     "/opt/dome/dome": ["esbuild"],
     "/opt/mysqld/mysqld": ["mysql2", "mysql2/promise"],
     "/opt/plcd/launcher": ["path", "module", "esbuild"],
+    // AI chat bot daemon (official Gemini SDK). The program itself requires root.
+    "/opt/novatalk-bot/novatalk-bot": ["@google/genai"],
 };
 
 interface NodeLike {

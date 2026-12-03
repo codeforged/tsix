@@ -356,6 +356,7 @@ function reconcilePackages(manifest: any): void {
         ["vpns-client", new Set([TUNNEL_LIB_PATH, TUNNEL_DRIVER_PATH])],
         // novatalk shares the TeleChat client core and installs without the GUI.
         ["novatalk", new Set(["/lib/telechat-client.ts"])],
+        ["novatalk-bot", new Set(["/lib/telechat-client.ts"])],
     ]);
     for (const pkg of manifest.packages) {
         const unique: Item[] = [];

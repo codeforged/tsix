@@ -1,0 +1,4 @@
+#!/bin/tsh
+# NovaTalk bot package launcher
+/opt/novatalk-bot/novatalk-bot "$@"
+exit $?
