@@ -1,3 +1,4 @@
+import { eraseEchoedLine } from "./CookedEcho";
 import { IDevice } from "./IDevice";
 import * as tty from "tty";
 import { Logger } from "../../common/Logger";
@@ -86,6 +87,12 @@ export class KeyboardDevice implements IDevice {
                     this.lines.push(this.buffer + "\n");
                     this.buffer = "";
                     process.stdout.write("\n");
+                    continue;
+                }
+
+                if (char === "\u0015") { // Ctrl+U: discard the whole line
+                    process.stdout.write(eraseEchoedLine(this.buffer));
+                    this.buffer = "";
                     continue;
                 }
 

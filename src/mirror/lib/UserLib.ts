@@ -419,6 +419,11 @@ export class StdLib {
                 await this.print("\n");
                 break;
             }
+            if (char === "\u0015") {
+                // Ctrl+U: start over
+                password = "";
+                continue;
+            }
             if (char === "\u007f" || char === "\b") {
                 // Backspace
                 if (password.length > 0) {

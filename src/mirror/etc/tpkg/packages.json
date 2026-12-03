@@ -464,6 +464,11 @@
                     "hostDst": "src/kernel/devices/aux-devices/WebSocketDevice.ts"
                 },
                 {
+                    "src": "/hostsrc/kernel/devices/CookedEcho.ts",
+                    "dst": "/var/lib/tpkg/stage/kernel/devices/CookedEcho.ts",
+                    "hostDst": "src/kernel/devices/CookedEcho.ts"
+                },
+                {
                     "src": "/hostsrc/kernel/devices/FileSystemDevice.ts",
                     "dst": "/var/lib/tpkg/stage/kernel/devices/FileSystemDevice.ts",
                     "hostDst": "src/kernel/devices/FileSystemDevice.ts"

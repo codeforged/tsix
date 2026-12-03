@@ -1,3 +1,4 @@
+import { eraseEchoedLine } from "../devices/CookedEcho";
 import { Logger } from "../../common/Logger";
 import { Utf8ByteDecoder } from "../../common/Utf8ByteDecoder";
 
@@ -359,6 +360,13 @@ export class TTY {
                     this.inputLines.push(this.lineBuffer + "\n");
                     this.lineBuffer = "";
                     this.write("\n"); // Echo newline
+                    continue;
+                }
+
+                if (char === "\u0015") { // Ctrl+U: discard the whole line
+                    this.write(eraseEchoedLine(this.lineBuffer));
+                    this.lineBuffer = "";
+                    this.cookedEchoState = "NORMAL";
                     continue;
                 }
 

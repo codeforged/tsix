@@ -1,3 +1,4 @@
+import { eraseEchoedLine } from "./CookedEcho";
 import { IDevice } from "./IDevice";
 
 /**
@@ -86,6 +87,12 @@ export class PTYSlaveDevice implements IDevice {
                     this.lineBuffer = "";
                     // Echo newline ke master (biar remote melihat baris baru)
                     this.write("\n");
+                    continue;
+                }
+                if (ch === "\u0015") { // Ctrl+U: discard the whole line
+                    const erase = eraseEchoedLine(this.lineBuffer);
+                    if (erase) this.write(erase);
+                    this.lineBuffer = "";
                     continue;
                 }
                 if (code === 127 || code === 8) {
