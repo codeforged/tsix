@@ -10,6 +10,7 @@ import { SyscallRequest } from "../common/IPCTypes";
 import { IVFS } from "../vfs/IVFS";
 import { VirtualFileSystem, VNodeType } from "../vfs/VFS";
 import { IDevice } from "./devices/IDevice";
+import { PTYSlaveDevice } from "./devices/PTYSlaveDevice";
 
 // ============================================================
 // HELPER: Create a mock PCB
@@ -1328,6 +1329,22 @@ describe("SyscallDispatcher (A1)", () => {
             spy.mockRestore();
         });
 
+        it("PTY_ALLOC gives the slave to its allocator, who can then resize it", async () => {
+            const { PTYManager } = await import("./PTYManager");
+            const ptyManager = new PTYManager();
+            (kernel as any).getPTYManager = () => ptyManager;
+            const emulator = createTestProcess({ uid: 1000, gid: 1000, ruid: 1000, owner: "andri", groups: [1000] });
+            const other = createTestProcess({ uid: 1001, gid: 1001, ruid: 1001, owner: "tamu", groups: [1001] });
+
+            const { id } = await dispatcher.dispatch(emulator.pid, SyscallCode.PTY_ALLOC, { rows: 24, cols: 80 });
+            const open = { path: `/dev/pts/${id}`, flags: "w+" };
+            const fd = await dispatcher.dispatch(emulator.pid, SyscallCode.OPEN, open);
+            await dispatcher.dispatch(emulator.pid, SyscallCode.IOCTL, { fd, cmd: 3, arg: { lines: 30, columns: 74 } });
+
+            expect(ptyManager.getSlave(id)!.ioctl(4, null)).toEqual({ lines: 30, columns: 74 });
+            await expect(dispatcher.dispatch(other.pid, SyscallCode.OPEN, open)).rejects.toThrow("Permission Denied");
+        });
+
         it("PTY_ALLOC Ctrl+C with no foreground process is a no-op", async () => {
             const { PTYManager } = await import("./PTYManager");
             const ptyManager = new PTYManager();
@@ -1835,6 +1852,19 @@ describe("SyscallDispatcher (A1)", () => {
 
             expect(queryDevice).toHaveBeenCalledWith(query, proc.pid);
             expect(result).toEqual([{ id: 7 }]);
+        });
+
+        it("SCREEN_INFO returns the PTY window size to a process on a PTY", async () => {
+            const slave = new PTYSlaveDevice(2);
+            slave.ioctl(3, { lines: 30, columns: 74 });
+            kernel.getPTYManager = () => ({ getSlave: (id: number) => (id === 2 ? slave : null) });
+            kernel.devices.tty1 = makeDevice("tty1", { ioctl: vi.fn().mockReturnValue({ lines: 24, columns: 80 }) });
+
+            const onPty = createTestProcess({ ttyId: -3 });
+            const onConsole = createTestProcess({ ttyId: 1 });
+
+            expect(await dispatcher.dispatch(onPty.pid, SyscallCode.SCREEN_INFO, null)).toEqual({ lines: 30, columns: 74 });
+            expect(await dispatcher.dispatch(onConsole.pid, SyscallCode.SCREEN_INFO, null)).toEqual({ lines: 24, columns: 80 });
         });
 
         it("rejects malformed DB_QUERY requests", async () => {

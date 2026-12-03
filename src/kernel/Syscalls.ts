@@ -897,6 +897,13 @@ export class SyscallDispatcher {
             }
 
             case SyscallCode.SCREEN_INFO: {
+                // A process on a PTY (ttyId = -(ptyId+1)) asks about its own
+                // terminal window, which the emulator resizes with TIOCSWINSZ.
+                if (pcb.ttyId !== undefined && pcb.ttyId < 0) {
+                    const slave = this.kernel.getPTYManager?.()?.getSlave(-pcb.ttyId - 1);
+                    if (slave) return slave.ioctl(4, null);
+                }
+
                 const ttyName = `tty${pcb.ttyId || 1}`;
                 const ttyDev = this.kernel.devices?.[ttyName];
                 if (ttyDev && ttyDev.ioctl) {
@@ -2234,6 +2241,10 @@ export class SyscallDispatcher {
                 if (!ptyManager) throw new Error("PTY subsystem not available");
                 const opts = (args ?? {}) as { rows?: number; cols?: number };
                 const pair = ptyManager.alloc();
+                // The slave belongs to whoever allocated it (like grantpt), so a
+                // non-root terminal emulator can set its window size. Mode stays 0600.
+                pair.slave.uid = pcb.uid;
+                pair.slave.gid = pcb.gid;
                 // Set ukuran awal jika diberikan
                 if (opts.rows && opts.cols) {
                     pair.slave.width = opts.cols;
