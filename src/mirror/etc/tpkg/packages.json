@@ -1925,7 +1925,7 @@
         },
         {
             "name": "telechat",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "Klien chat Telechat (TUI Cashew) + konfigurasi /etc/telechat.",
             "author": "TSIX",
             "needReboot": false,
@@ -1945,6 +1945,10 @@
                 {
                     "src": "/opt/telechat/telechat.ts",
                     "dst": "/opt/telechat/telechat.ts"
+                },
+                {
+                    "src": "/lib/telechat-client.ts",
+                    "dst": "/lib/telechat-client.ts"
                 },
                 {
                     "src": "/etc/asteracea/menu/telechat.menu",
@@ -1976,6 +1980,29 @@
                 {
                     "src": "/etc/telechatd/config.json",
                     "dst": "/etc/telechatd/config.json"
+                }
+            ],
+            "onAfterDownload": "/sbin/transpile.js"
+        },
+        {
+            "name": "novatalk",
+            "version": "1.0.0",
+            "description": "NovaTalk: console chat client for telechatd.",
+            "author": "TSIX",
+            "needReboot": false,
+            "items": [
+                {
+                    "src": "/usr/bin/novatalk",
+                    "dst": "/usr/bin/novatalk",
+                    "permissions": 493
+                },
+                {
+                    "src": "/opt/novatalk/novatalk.ts",
+                    "dst": "/opt/novatalk/novatalk.ts"
+                },
+                {
+                    "src": "/lib/telechat-client.ts",
+                    "dst": "/lib/telechat-client.ts"
                 }
             ],
             "onAfterDownload": "/sbin/transpile.js"

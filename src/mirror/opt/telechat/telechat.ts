@@ -42,6 +42,7 @@ import {
   TScrollBox,
   TTimer,
 } from "@tsix/cashew";
+import { asciiJson, checkServerKey } from "@tsix/telechat-client";
 
 export const appMode = "gui";
 
@@ -52,7 +53,6 @@ const DEFAULT_PORT = 2510; // port chat default (server telechatd)
 const RSA_DIR = "/etc/keys/rsa"; // identitas RSA node (id_rsa / id_rsa.pub)
 const CONFIG_PATH = "/etc/telechat/config.json";
 const HISTORY_PATH = "/etc/telechat/history.json";
-const KNOWN_HOSTS_PATH = "/etc/telechat/known_hosts";
 const FLAG = PacketFlags.FLAG_DATA;
 const LOBBY = "#lobby";
 // Identity Asteracea (Window Manager) — untuk push desktop notification (toast).
@@ -568,7 +568,7 @@ export const main = Program(async (args: string[]) => {
       } catch (_) {
         /* sudah ada */
       }
-      await fs.writeFile(HISTORY_PATH, JSON.stringify(history));
+      await fs.writeFile(HISTORY_PATH, asciiJson(history));
     } catch (_) {
       /* non-fatal: history tetap in-memory */
     }
@@ -591,7 +591,7 @@ export const main = Program(async (args: string[]) => {
         phone_number: cfg.phone_number || "",
         email: cfg.email || "",
       };
-      await fs.writeFile(CONFIG_PATH, JSON.stringify(data, null, 2));
+      await fs.writeFile(CONFIG_PATH, asciiJson(data, 2));
     } catch (_) {
       /* non-fatal */
     }
@@ -649,26 +649,6 @@ export const main = Program(async (args: string[]) => {
     return null;
   }
 
-  async function verifyKnownHost(addr: string, fp: string): Promise<boolean> {
-    try {
-      const existing = (await fs.readFile(KNOWN_HOSTS_PATH)) || "";
-      const line = existing.split("\n").find((l) => l.startsWith(addr + " "));
-      if (line) {
-        return line.split(" ")[1] === fp;
-      }
-      const content = existing.trimEnd() ? existing + "\n" : "";
-      try {
-        await fs.mkdir("/etc/telechat");
-      } catch (_) {
-        /* sudah ada */
-      }
-      await fs.writeFile(KNOWN_HOSTS_PATH, content + `${addr} ${fp}\n`);
-      return true;
-    } catch (_) {
-      return true; // tidak bisa tulis known_hosts → tetap terima (graceful)
-    }
-  }
-
   async function clientHandshake(): Promise<boolean> {
     const fd = await net.socket();
     if (fd < 0) {
@@ -707,12 +687,10 @@ export const main = Program(async (args: string[]) => {
         return false;
       }
 
-      // Anti-MITM: verifikasi fingerprint seperti known_hosts SSH
-      const trusted = await verifyKnownHost(serverAddr, fp);
-      if (!trusted) {
-        setStatus(
-          `⚠️ Fingerprint ${serverAddr} CHANGED — possible MITM! Rejected.`,
-        );
+      // Anti-MITM: the fingerprint is recomputed from the key, then pinned.
+      const check = await checkServerKey(fs, serverAddr, serverPub, fp);
+      if (!check.ok) {
+        setStatus(`⚠️ Server key rejected: ${check.message}`);
         return false;
       }
 

@@ -1,0 +1,4 @@
+#!/bin/tsh
+# NovaTalk package launcher
+/opt/novatalk/novatalk "$@"
+exit $?
