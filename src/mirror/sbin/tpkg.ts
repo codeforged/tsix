@@ -30,11 +30,11 @@ import {
 
 /**
  * Versi klien tpkg (yang dicetak `tpkg -v`). Naikkan setiap kali perilaku klien
- * berubah. 1.3.0 = `-q`/`--yes-all`. 1.2.0 = bundle diunduh per potongan (gzip, potongan hilang diulang).
+ * berubah. 1.4.0 = `onAfterDownload` may be a list. 1.3.0 = `-q`/`--yes-all`. 1.2.0 = bundle diunduh per potongan (gzip, potongan hilang diulang).
  * 1.1.0 = dependensi, upgrade, konfirmasi skrip, conffile `/etc`,
  * `rollback` dihapus.
  */
-const TPKG_CLIENT_VERSION = "1.3.0";
+const TPKG_CLIENT_VERSION = "1.4.0";
 
 /** Penanda image (ditulis `twrapper --no-mirror`), gaya /etc/os-release. */
 const RELEASE_PATH = "/etc/tsix-release";
@@ -1349,7 +1349,9 @@ export class Main {
         const targets = new Set(compiled.values());
         const unique = out.filter((f, i) => !(targets.has(f.path) && !compiled.has(files[i].path)));
 
-        if (data.onAfter && compiled.has(data.onAfter)) data.onAfter = compiled.get(data.onAfter);
+        const renamed = (p: string) => compiled.get(p) ?? p;
+        if (Array.isArray(data.onAfter)) data.onAfter = data.onAfter.map(renamed);
+        else if (data.onAfter) data.onAfter = renamed(data.onAfter);
         if (data.undoScript && compiled.has(data.undoScript)) data.undoScript = compiled.get(data.undoScript);
         data.variant = "binary";
         return unique;
@@ -1489,52 +1491,66 @@ export class Main {
      * yang dibobol) bisa melakukan apa saja lewat skrip ini. Karena itu skrip
      * ditampilkan lengkap dengan argumennya, ditandai bila skrip itu DIKIRIM oleh
      * paket ini sendiri, dan defaultnya TIDAK dijalankan.
+     *
+     * `onAfter` may be a list: all scripts are shown, confirmed once, then run in
+     * order. A failing script stops the ones after it.
      */
     private async runPostInstall(pkgName: string, data: any, files: TpkgBundleFile[], opts: CliOptions) {
-        if (!data.onAfter) {
+        const scripts: string[] = [data.onAfter].flat().filter(Boolean).map(String);
+        if (scripts.length === 0) {
             await this.lib.std.print("✅ Installation successful.\n");
             return;
         }
 
-        // Untuk hook transpile, kirim daftar berkas `.ts` yang baru ditulis supaya
-        // hanya sidecar paket ini yang dibangun (bukan seluruh /bin,/sbin). Hook
-        // lain (apply-update, app) tetap dipanggil tanpa argumen.
-        const isTranspile = String(data.onAfter).includes("transpile");
-        let hookArgs = isTranspile ? files.filter((f) => f.path.endsWith(".ts")).map((f) => f.path) : [];
+        const hooks: Array<{ script: string; args: string[]; isTranspile: boolean }> = [];
+        for (const script of scripts) {
+            // Untuk hook transpile, kirim daftar berkas `.ts` yang baru ditulis supaya
+            // hanya sidecar paket ini yang dibangun (bukan seluruh /bin,/sbin). Hook
+            // lain (apply-update, app) tetap dipanggil tanpa argumen.
+            const isTranspile = script.includes("transpile");
+            let args = isTranspile ? files.filter((f) => f.path.endsWith(".ts")).map((f) => f.path) : [];
 
-        // Bundle BINARY: program sudah `.js` hasil compile server. `.ts` yang tersisa
-        // di /lib dibaca kernel langsung (cache boot), jadi tidak perlu sidecar.
-        // Yang masih perlu di-build hanya `.ts` yang gagal di-compile server.
-        if (isTranspile && data.variant === "binary") {
-            hookArgs = hookArgs.filter((p) => !p.startsWith("/lib/"));
-            if (hookArgs.length === 0) {
-                await this.lib.std.print("✅ Installation successful (prebuilt .js — no build step needed).\n");
-                return;
+            // Bundle BINARY: program sudah `.js` hasil compile server. `.ts` yang tersisa
+            // di /lib dibaca kernel langsung (cache boot), jadi tidak perlu sidecar.
+            // Yang masih perlu di-build hanya `.ts` yang gagal di-compile server.
+            if (isTranspile && data.variant === "binary") {
+                args = args.filter((p) => !p.startsWith("/lib/"));
+                if (args.length === 0) continue;
             }
+            hooks.push({ script, args, isTranspile });
         }
-        const cmdLine = [data.onAfter, ...hookArgs].join(" ");
+        if (hooks.length === 0) {
+            await this.lib.std.print("✅ Installation successful (prebuilt .js — no build step needed).\n");
+            return;
+        }
+        const cmdLine = (hook: { script: string; args: string[] }) => [hook.script, ...hook.args].join(" ");
 
-        await this.lib.std.print(`\n✅ Package installed. Post-install script: \x1b[1;36m${data.onAfter}\x1b[0m\n`);
-        if (hookArgs.length > 0) {
-            await this.lib.std.print(`   \x1b[2margs: ${hookArgs.join(" ")}\x1b[0m\n`);
+        await this.lib.std.print("\n✅ Package installed.\n");
+        for (const hook of hooks) {
+            await this.lib.std.print(`Post-install script: \x1b[1;36m${hook.script}\x1b[0m\n`);
+            if (hook.args.length > 0) {
+                await this.lib.std.print(`   \x1b[2margs: ${hook.args.join(" ")}\x1b[0m\n`);
+            }
+            const shipped = files.some((f) => f.path === hook.script);
+            await this.lib.std.print(
+                shipped
+                    ? "   \x1b[1;33m⚠️  This script is shipped by the package itself — run it only if you trust the source.\x1b[0m\n"
+                    : "   \x1b[2m(system script, not part of this package)\x1b[0m\n",
+            );
         }
-        const shipped = files.some((f) => f.path === data.onAfter);
-        await this.lib.std.print(
-            shipped
-                ? "   \x1b[1;33m⚠️  This script is shipped by the package itself — run it only if you trust the source.\x1b[0m\n"
-                : "   \x1b[2m(system script, not part of this package)\x1b[0m\n",
-        );
 
         const skip = async (why: string) => {
-            await this.lib.std.print(`Skipping post-install (${why}). Run it manually: sudo ${cmdLine}\n`);
-            if (!isTranspile) return;
-            // Sidecar lama tetap menang atas `.ts` baru (EXEC mendahulukan `.js`).
-            let stale = 0;
-            for (const ts of hookArgs) if (await this.exists(ts.replace(/\.ts$/, ".js"))) stale++;
-            if (stale > 0) {
-                await this.lib.std.print(
-                    `\x1b[1;33m⚠️  ${stale} existing .js sidecar(s) will keep running the OLD code until rebuilt.\x1b[0m\n`,
-                );
+            for (const hook of hooks) {
+                await this.lib.std.print(`Skipping post-install (${why}). Run it manually: sudo ${cmdLine(hook)}\n`);
+                if (!hook.isTranspile) continue;
+                // Sidecar lama tetap menang atas `.ts` baru (EXEC mendahulukan `.js`).
+                let stale = 0;
+                for (const ts of hook.args) if (await this.exists(ts.replace(/\.ts$/, ".js"))) stale++;
+                if (stale > 0) {
+                    await this.lib.std.print(
+                        `\x1b[1;33m⚠️  ${stale} existing .js sidecar(s) will keep running the OLD code until rebuilt.\x1b[0m\n`,
+                    );
+                }
             }
         };
 
@@ -1542,27 +1558,32 @@ export class Main {
             await skip("--no-scripts");
             return;
         }
-        if (!(await this.confirm("Run post-install script? [y/N]: ", opts, false))) {
+        const question = hooks.length > 1 ? "Run post-install scripts? [y/N]: " : "Run post-install script? [y/N]: ";
+        if (!(await this.confirm(question, opts, false))) {
             await skip("not confirmed");
             return;
         }
 
-        await this.lib.std.print(`Running ${data.onAfter}...\n`);
-        try {
-            const proc = await this.lib.shell.exec(data.onAfter, hookArgs);
-            const exitCode = await this.lib.shell.waitpid(proc.pid);
-            if (exitCode === 0) {
-                await this.lib.std.print("✅ Post-install finished.\n");
-                return;
+        for (let i = 0; i < hooks.length; i++) {
+            const hook = hooks[i];
+            await this.lib.std.print(`Running ${hook.script}...\n`);
+            try {
+                const proc = await this.lib.shell.exec(hook.script, hook.args);
+                const exitCode = await this.lib.shell.waitpid(proc.pid);
+                if (exitCode === 0) {
+                    await this.lib.std.print("✅ Post-install finished.\n");
+                    continue;
+                }
+                await this.lib.std.print(`⚠️  Post-install exit code ${exitCode}\n`);
+            } catch (e: any) {
+                await this.lib.std.print(`❌ Post-install failed: ${e.message}\n`);
             }
-            await this.lib.std.print(`⚠️  Post-install exit code ${exitCode}\n`);
-        } catch (e: any) {
-            await this.lib.std.print(`❌ Post-install failed: ${e.message}\n`);
+            await this.lib.std.print(
+                `   The package files are installed. Fix the problem and re-run: sudo ${hooks.slice(i).map(cmdLine).join(" && sudo ")}\n` +
+                `   — or uninstall with 'tpkg remove ${pkgName}'.\n`,
+            );
+            return;
         }
-        await this.lib.std.print(
-            `   The package files are installed. Fix the problem and re-run: sudo ${cmdLine}\n` +
-            `   — or uninstall with 'tpkg remove ${pkgName}'.\n`,
-        );
     }
 
     /**
@@ -1789,7 +1810,7 @@ export class Main {
             );
 
             if (pkg.onAfterDownload) {
-                await this.lib.std.print(`\x1b[1mPost-Install:\x1b[0m ${pkg.onAfterDownload}\n`);
+                await this.lib.std.print(`\x1b[1mPost-Install:\x1b[0m ${[pkg.onAfterDownload].flat().join(", ")}\n`);
             }
             if (pkg.undoScript) {
                 await this.lib.std.print(`\x1b[1mUndo Script:\x1b[0m  ${pkg.undoScript}\n`);

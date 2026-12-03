@@ -260,7 +260,7 @@ function reconcilePackages(manifest: any): void {
         [fromBase(TUNNEL_DRIVER_PATH), fromBase(TUNNEL_LIB_PATH), ...vfs(["sbin/vpns-client-setup.ts"])],
     );
     vpnsClient.needReboot = true;
-    vpnsClient.onAfterDownload = "/sbin/transpile.js";
+    vpnsClient.onAfterDownload = ["/sbin/transpile.js", "/sbin/vpns-client-setup.js"];
 
     ensurePackage(manifest, "filesystem-tools", "BKFS inspection and management utilities.", vfs(["usr/bin/bkfs.ts"]));
     ensurePackage(

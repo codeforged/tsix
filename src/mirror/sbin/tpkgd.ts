@@ -461,7 +461,9 @@ export class Main {
                 version: pkg.version,
                 variant,
                 files,
-                onAfter: script(pkg.onAfterDownload),
+                onAfter: Array.isArray(pkg.onAfterDownload)
+                    ? pkg.onAfterDownload.map((p) => script(p))
+                    : script(pkg.onAfterDownload),
                 undoScript: script(pkg.undoScript),
                 needReboot: pkg.needReboot === true,
             };
@@ -569,9 +571,9 @@ export class Main {
             }
 
             for (const [field, script] of [
-                ["onAfterDownload", pkg?.onAfterDownload],
-                ["undoScript", pkg?.undoScript],
-            ] as const) {
+                ...[pkg?.onAfterDownload].flat().map((s) => ["onAfterDownload", s] as const),
+                ["undoScript", pkg?.undoScript] as const,
+            ]) {
                 if (!script) continue;
                 if (!shippedPaths.has(script) && !(await this.exists(script))) {
                     warnings.push(`${label}: ${field} '${script}' is not shipped by any package and not found here`);

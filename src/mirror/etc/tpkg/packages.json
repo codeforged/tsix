@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.5.1",
+            "version": "0.5.2",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -861,7 +861,7 @@
         },
         {
             "name": "tpkg",
-            "version": "1.3.0",
+            "version": "1.4.0",
             "description": "Layanan server repository TPKG: daemon tpkgd, bootstrap demo, alat debug dan katalog. Klien tpkg tersedia di base-system.",
             "author": "TSIX",
             "needReboot": false,
@@ -2583,7 +2583,10 @@
                     "dst": "/sbin/vpns-client-setup.ts"
                 }
             ],
-            "onAfterDownload": "/sbin/transpile.js"
+            "onAfterDownload": [
+                "/sbin/transpile.js",
+                "/sbin/vpns-client-setup.js"
+            ]
         }
     ]
 }

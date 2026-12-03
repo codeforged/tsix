@@ -86,8 +86,8 @@ export interface TpkgPackage {
     author?: string;
     /** Paket minta reboot setelah dipasang (informasi ke operator). */
     needReboot?: boolean;
-    /** Skrip yang dijalankan setelah instalasi berhasil (dikonfirmasi operator). */
-    onAfterDownload?: string;
+    /** Post-install script(s), run in order after one operator confirmation. */
+    onAfterDownload?: string | string[];
     /** Skrip yang dijalankan saat `tpkg remove`, sebelum file dihapus (opsional). */
     undoScript?: string;
     /** Versi TSIX minimum (informasi; belum ditegakkan). */
@@ -342,7 +342,7 @@ export interface TpkgBundleSigned {
     name?: string;
     version?: string;
     variant?: string;
-    onAfter?: string;
+    onAfter?: string | string[];
     undoScript?: string;
     needReboot?: boolean;
     files: TpkgBundleFile[];
@@ -368,7 +368,8 @@ export function bundleSignatureDigest(reply: TpkgBundleSigned): string {
         name: String(reply?.name ?? ""),
         version: String(reply?.version ?? ""),
         variant: String(reply?.variant ?? ""),
-        onAfter: String(reply?.onAfter ?? ""),
+        // A list stays a list, so ["a","b"] never signs the same as "a,b".
+        onAfter: Array.isArray(reply?.onAfter) ? reply.onAfter.map(String) : String(reply?.onAfter ?? ""),
         undoScript: String(reply?.undoScript ?? ""),
         needReboot: reply?.needReboot === true,
         files: bundleMeta(files).map((m, i) => ({

@@ -962,6 +962,22 @@ describe("TPKG end-to-end (P2)", { timeout: 30_000 }, () => {
         expect(world.answers).toEqual(["n"]);
     });
 
+    it("P2.24b onAfterDownload as a list runs every script in order after one confirmation", async () => {
+        setupServer(world, { onAfterDownload: ["/opt/test/hello-pkg.ts", "/sbin/second.ts"] });
+        await boot();
+        world.answers = ["y", "y"]; // [0] fingerprint, [1] post-install
+
+        await new TpkgClient().execute(world.makeLib(world.clientNode) as any, [
+            "install",
+            "hello-world",
+            "--from",
+            "server",
+        ]);
+
+        expect(out(world)).toMatch(/Run post-install scripts\? \[y\/N\]/);
+        expect(world.execs.map((e) => e.cmd)).toEqual(["/opt/test/hello-pkg.ts", "/sbin/second.ts"]);
+    });
+
     // ========================================================================
     // DEPENDENSI
     // ========================================================================
