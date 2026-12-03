@@ -978,6 +978,23 @@ describe("TPKG end-to-end (P2)", { timeout: 30_000 }, () => {
         expect(world.execs.map((e) => e.cmd)).toEqual(["/opt/test/hello-pkg.ts", "/sbin/second.ts"]);
     });
 
+    it("P2.24c a .js hook built from a shipped .ts is flagged as shipped by the package", async () => {
+        setupServer(world, { onAfterDownload: "/opt/test/hello-pkg.js" });
+        await boot();
+        world.answers = ["y", "n"]; // [0] fingerprint, [1] post-install
+
+        await new TpkgClient().execute(world.makeLib(world.clientNode) as any, [
+            "install",
+            "hello-world",
+            "--source",
+            "--from",
+            "server",
+        ]);
+
+        expect(out(world)).toMatch(/shipped by the package itself/);
+        expect(out(world)).not.toMatch(/not part of this package/);
+    });
+
     // ========================================================================
     // DEPENDENSI
     // ========================================================================

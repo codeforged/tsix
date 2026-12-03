@@ -1531,7 +1531,9 @@ export class Main {
             if (hook.args.length > 0) {
                 await this.lib.std.print(`   \x1b[2margs: ${hook.args.join(" ")}\x1b[0m\n`);
             }
-            const shipped = files.some((f) => f.path === hook.script);
+            // A `.js` hook may be built from a `.ts` this package ships.
+            const source = hook.script.replace(/\.js$/, ".ts");
+            const shipped = files.some((f) => f.path === hook.script || f.path === source);
             await this.lib.std.print(
                 shipped
                     ? "   \x1b[1;33m⚠️  This script is shipped by the package itself — run it only if you trust the source.\x1b[0m\n"
