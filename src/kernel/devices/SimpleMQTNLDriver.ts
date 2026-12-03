@@ -665,6 +665,10 @@ export class SimpleMQTNLDriver implements IDevice {
     }
   }
 
+  protected getPortSecurityAgent(port: number): ISecurityAgent {
+    return this.portSecurity.get(port) || this.security;
+  }
+
   public async send(
     address: string,
     port: number,

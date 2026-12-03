@@ -191,7 +191,8 @@ export const main = Program(async (args: string[]) => {
     const send = async (message: Record<string, unknown>) => {
         if (!session) return fail("not connected (try /reconnect)");
         try {
-            await net.sendto(session.fd, server, port, JSON.stringify(message), FLAG, session.localPort);
+            const sent = await net.sendto(session.fd, server, port, JSON.stringify(message), FLAG, session.localPort);
+            if (sent === false) fail("send failed: network rejected the packet");
         } catch (e: any) {
             fail(`send failed: ${e?.message || e}`);
         }

@@ -405,17 +405,28 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     }
 
     // 3. Default route → tunnel.
+    const proto = protoNameToCode(this.portProtocols.get(srcPort));
+    const portSecurity = this.getPortSecurityAgent(srcPort);
+    let payload = toPayloadBuffer(data);
+    if (proto === TunnelProto.JSON) {
+      const text = typeof data === "string" ? data : JSON.stringify(data) ?? "";
+      payload = Buffer.from(portSecurity.securePacketOut(text), "utf8");
+    } else if (proto === TunnelProto.BINFEO) {
+      const encrypted = portSecurity.securePacketOutRaw?.(payload);
+      if (Buffer.isBuffer(encrypted)) payload = encrypted;
+    }
+
     const frame: TunnelFrame = {
       version: TUNNEL_VERSION,
       kind: TunnelKind.DATA,
       hops: 1,
       flag,
-      proto: protoNameToCode(this.portProtocols.get(srcPort)),
+      proto,
       srcAddress: this.localAddress,
       srcPort,
       dstAddress: dst,
       dstPort: port,
-      payload: toPayloadBuffer(data),
+      payload,
     };
 
     let envelope: Buffer;
@@ -773,9 +784,28 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     }
 
     const isBinary = frame.proto !== TunnelProto.JSON;
-    const payload = isBinary
-      ? frame.payload
-      : frame.payload.toString("utf8");
+    const portSecurity = this.getPortSecurityAgent(frame.dstPort);
+    let payload: any;
+    if (frame.proto === TunnelProto.JSON) {
+      payload = portSecurity.securePacketIn(frame.payload.toString("utf8"));
+    } else if (frame.proto === TunnelProto.BINFEO && portSecurity.hasSessionKey()) {
+      const decrypted = portSecurity.securePacketInRawBuffer?.(frame.payload);
+      if (decrypted !== undefined) {
+        payload = decrypted;
+      } else {
+        payload = portSecurity.securePacketInRaw(frame.payload);
+      }
+    } else {
+      payload = frame.payload;
+    }
+
+    if (!payload && frame.payload.length > 0) {
+      this.tunnelStats.dropped++;
+      this.logger.warn(
+        `[TUNNEL] dekripsi sesi gagal pada port ${frame.dstPort} (dari ${frame.srcAddress}:${frame.srcPort})`,
+      );
+      return;
+    }
 
     this.tunnelStats.rx++;
     const ok = this.deliverLocal(

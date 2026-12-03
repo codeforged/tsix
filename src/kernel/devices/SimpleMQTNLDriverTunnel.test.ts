@@ -106,6 +106,58 @@ describe("SimpleMQTNLDriverTunnel — routing", () => {
         expect(delivered[0].isBinary).toBe(false);
     });
 
+    it("menerapkan enkripsi sesi aplikasi pada payload yang ditunnel, dua arah", async () => {
+        const relayAddress = uniq("relay");
+        const relay = new SimpleMQTNLDriver("smqtnlrelay", "mqtt://dummy", relayAddress);
+        relay.ioctl(0x1002, { port: DEFAULT_TUNNEL_PORT, protocol: "Binfeo" });
+        relay.ioctl(0x1001, {
+            port: DEFAULT_TUNNEL_PORT,
+            sessionKey: KEY_HEX,
+            agent: "chacha20",
+        });
+        const atRelay: any[] = [];
+        relay.registerHandler(DEFAULT_TUNNEL_PORT, (pkt: any) => atRelay.push(pkt));
+
+        const appPort = 5100;
+        const appKey = SecurityAgent.generateSessionKey().toString("hex");
+        const client = makeTunnel({ peer: relayAddress });
+        client.ioctl(0x1001, { port: appPort, sessionKey: appKey });
+
+        const join = JSON.stringify({ t: "join", clientId: "test-client" });
+        expect(await client.send("mactsix", 2510, join, PacketFlags.FLAG_DATA, appPort)).toBe(true);
+        expect(atRelay).toHaveLength(1);
+        const request = decodeTunnelFrame(atRelay[0].data);
+        expect(request).not.toBeNull();
+        const serverAgent = new SecurityAgent();
+        serverAgent.setSessionKey(appKey);
+        expect(serverAgent.securePacketIn(request!.payload.toString("utf8"))).toBe(join);
+
+        const response = JSON.stringify({ t: "self", nickname: "joe" });
+        const remoteAgent = new SecurityAgent();
+        remoteAgent.setSessionKey(appKey);
+        const delivered: any[] = [];
+        client.registerHandler(appPort, (pkt: any) => delivered.push(pkt));
+        client.handleEnvelopePacket({
+            src: relayAddress,
+            port: DEFAULT_TUNNEL_PORT,
+            data: encodeTunnelFrame({
+                version: 1,
+                kind: TunnelKind.DATA,
+                hops: 1,
+                flag: PacketFlags.FLAG_DATA,
+                proto: TunnelProto.JSON,
+                srcAddress: "mactsix",
+                srcPort: 2510,
+                dstAddress: client.nodeAddress,
+                dstPort: appPort,
+                payload: Buffer.from(remoteAgent.securePacketOut(response), "utf8"),
+            }),
+        });
+
+        expect(delivered).toHaveLength(1);
+        expect(delivered[0].data).toBe(response);
+    });
+
     it("T1.03 payload biner (Binfeo) sampai utuh dengan isBinary=true", async () => {
         const z = makeTunnel();
         const x = makeTunnel({ peer: z.nodeAddress });
