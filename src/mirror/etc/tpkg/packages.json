@@ -1,5 +1,5 @@
 {
-    "version": "1.0",
+    "version": "1.1",
     "packages": [
         {
             "name": "base-system",
@@ -224,11 +224,6 @@
                     "hostDst": "src/common/PathResolver.ts"
                 },
                 {
-                    "src": "/lib/common/QrCode.ts",
-                    "dst": "/lib/common/QrCode.ts",
-                    "hostDst": "src/common/QrCode.ts"
-                },
-                {
                     "src": "/lib/common/protocols/IMQTNLProtocol.ts",
                     "dst": "/lib/common/protocols/IMQTNLProtocol.ts",
                     "hostDst": "src/common/protocols/IMQTNLProtocol.ts"
@@ -257,6 +252,11 @@
                     "src": "/lib/common/protocols/TunnelEnvelope.ts",
                     "dst": "/lib/common/protocols/TunnelEnvelope.ts",
                     "hostDst": "src/common/protocols/TunnelEnvelope.ts"
+                },
+                {
+                    "src": "/lib/common/QrCode.ts",
+                    "dst": "/lib/common/QrCode.ts",
+                    "hostDst": "src/common/QrCode.ts"
                 },
                 {
                     "src": "/lib/common/SecurityAgent.ts",
@@ -791,7 +791,7 @@
         },
         {
             "name": "nettools",
-            "version": "1.0.10",
+            "version": "1.0.11",
             "description": "Networking utilities and daemons for TSIX",
             "author": "Antigravity",
             "needReboot": false,
@@ -843,10 +843,6 @@
                 {
                     "src": "/sbin/netfsd.ts",
                     "dst": "/sbin/netfsd.ts"
-                },
-                {
-                    "src": "/sbin/vpns.ts",
-                    "dst": "/sbin/vpns.ts"
                 },
                 {
                     "src": "/lib/scp-access.ts",
@@ -2542,6 +2538,49 @@
                 {
                     "src": "/opt/test/hello-pkg.ts",
                     "dst": "/opt/test/hello-pkg.ts"
+                }
+            ],
+            "onAfterDownload": "/sbin/transpile.js"
+        },
+        {
+            "name": "vpns-server",
+            "version": "1.0.0",
+            "description": "MQTNL tunnel server: the vpns relay daemon and the tunnel envelope library.",
+            "author": "TSIX",
+            "needReboot": false,
+            "items": [
+                {
+                    "src": "/sbin/vpns.ts",
+                    "dst": "/sbin/vpns.ts"
+                },
+                {
+                    "src": "/lib/common/protocols/TunnelEnvelope.ts",
+                    "dst": "/lib/common/protocols/TunnelEnvelope.ts",
+                    "hostDst": "src/common/protocols/TunnelEnvelope.ts"
+                }
+            ],
+            "onAfterDownload": "/sbin/transpile.js"
+        },
+        {
+            "name": "vpns-client",
+            "version": "1.0.0",
+            "description": "MQTNL tunnel client: the smqtnltun kernel driver, the tunnel envelope library and vpns-client-setup. Needs a reboot and a [tunnel.*] section in sysconfig.",
+            "author": "TSIX",
+            "needReboot": true,
+            "items": [
+                {
+                    "src": "/hostsrc/kernel/devices/SimpleMQTNLDriverTunnel.ts",
+                    "dst": "/var/lib/tpkg/stage/kernel/devices/SimpleMQTNLDriverTunnel.ts",
+                    "hostDst": "src/kernel/devices/SimpleMQTNLDriverTunnel.ts"
+                },
+                {
+                    "src": "/lib/common/protocols/TunnelEnvelope.ts",
+                    "dst": "/lib/common/protocols/TunnelEnvelope.ts",
+                    "hostDst": "src/common/protocols/TunnelEnvelope.ts"
+                },
+                {
+                    "src": "/sbin/vpns-client-setup.ts",
+                    "dst": "/sbin/vpns-client-setup.ts"
                 }
             ],
             "onAfterDownload": "/sbin/transpile.js"

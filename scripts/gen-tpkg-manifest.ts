@@ -43,6 +43,13 @@ const HOST_STAGE = "/var/lib/tpkg/stage";
  */
 const TPKG_SHARED_PATHS = ["/sbin/tpkg.ts", "/sbin/transpile.ts", "/lib/TpkgProtocol.ts", "/lib/common/ExecMode.ts"];
 
+/**
+ * Tunnel library and driver, also owned by base-system. The driver must stay in
+ * base-system because Kernel.ts imports it statically.
+ */
+const TUNNEL_LIB_PATH = "/lib/common/protocols/TunnelEnvelope.ts";
+const TUNNEL_DRIVER_PATH = `${HOST_STAGE}/kernel/devices/SimpleMQTNLDriverTunnel.ts`;
+
 interface Item {
     src?: string;
     dst: string;
@@ -227,12 +234,34 @@ function reconcilePackages(manifest: any): void {
         vfs([
             "bin/netfs.ts",
             "sbin/netfsd.ts",
-            "sbin/vpns.ts",
             "lib/scp-access.ts",
             "lib/known-hosts.ts",
             "lib/netfsd-policy.ts",
         ]),
     );
+    // MQTNL tunnel: client side = kernel driver, server side = `vpns` relay daemon.
+    const basePkg = manifest.packages.find((pkg: any) => pkg.name === BASE_PKG);
+    const fromBase = (dst: string): Item => {
+        const item = (basePkg.items as Item[]).find((candidate) => candidate.dst === dst);
+        if (!item) throw new Error(`Tunnel file is missing from ${BASE_PKG}: ${dst}`);
+        return { ...item };
+    };
+    const vpnsServer = ensurePackage(
+        manifest,
+        "vpns-server",
+        "MQTNL tunnel server: the vpns relay daemon and the tunnel envelope library.",
+        [...vfs(["sbin/vpns.ts"]), fromBase(TUNNEL_LIB_PATH)],
+    );
+    vpnsServer.onAfterDownload = "/sbin/transpile.js";
+    const vpnsClient = ensurePackage(
+        manifest,
+        "vpns-client",
+        "MQTNL tunnel client: the smqtnltun kernel driver, the tunnel envelope library and vpns-client-setup. Needs a reboot and a [tunnel.*] section in sysconfig.",
+        [fromBase(TUNNEL_DRIVER_PATH), fromBase(TUNNEL_LIB_PATH), ...vfs(["sbin/vpns-client-setup.ts"])],
+    );
+    vpnsClient.needReboot = true;
+    vpnsClient.onAfterDownload = "/sbin/transpile.js";
+
     ensurePackage(manifest, "filesystem-tools", "BKFS inspection and management utilities.", vfs(["usr/bin/bkfs.ts"]));
     ensurePackage(
         manifest,
@@ -320,7 +349,12 @@ function reconcilePackages(manifest: any): void {
     // Irisan yang DISENGAJA: paket `tpkg` (updater slim di repo) boleh memuat ulang
     // file klien yang juga ada di base-system, supaya `tpkg install tpkg` cukup
     // memperbarui klien tanpa perlu base-system/reboot penuh.
-    const allowedOverlap = new Map<string, Set<string>>([["tpkg", new Set(TPKG_SHARED_PATHS)]]);
+    // The vpns-* packages likewise carry the tunnel library and driver.
+    const allowedOverlap = new Map<string, Set<string>>([
+        ["tpkg", new Set(TPKG_SHARED_PATHS)],
+        ["vpns-server", new Set([TUNNEL_LIB_PATH])],
+        ["vpns-client", new Set([TUNNEL_LIB_PATH, TUNNEL_DRIVER_PATH])],
+    ]);
     for (const pkg of manifest.packages) {
         const unique: Item[] = [];
         for (const item of pkg.items as Item[]) {
@@ -330,7 +364,7 @@ function reconcilePackages(manifest: any): void {
                 console.log(`[tpkg:manifest] overlap removed: ${item.dst} (${pkg.name}; owned by ${previous})`);
                 continue;
             }
-            if (item.hostDst) {
+            if (item.hostDst && !shared) {
                 const previousHost = hostOwner.get(item.hostDst);
                 if (previousHost)
                     throw new Error(`Duplicate hostDst '${item.hostDst}' in '${previousHost}' and '${pkg.name}'.`);
