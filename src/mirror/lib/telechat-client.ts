@@ -1,6 +1,7 @@
 /**
  * TeleChat client core, shared by the TeleChat GUI and the NovaTalk console
- * client: server key pinning, the E2E handshake and sanitizing of remote text.
+ * client: server key pinning, client-server transport encryption and sanitizing
+ * of remote text. The server decrypts chat messages; this is not E2EE.
  */
 import { SecurityAgent } from "@common/SecurityAgent";
 import { PacketFlags } from "@common/PacketFlags";
@@ -106,7 +107,7 @@ async function waitFor(net: ChatNet, fd: number, prefix: string, timeoutMs: numb
     return null;
 }
 
-/** RSA handshake with telechatd; the returned socket is encrypted end to end. */
+/** RSA handshake encrypts the client-server link; telechatd can decrypt its payloads. */
 export async function openSession(
     net: ChatNet,
     fs: ChatFs,

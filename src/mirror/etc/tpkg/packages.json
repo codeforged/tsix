@@ -1925,7 +1925,7 @@
         },
         {
             "name": "telechat",
-            "version": "1.2.0",
+            "version": "1.2.1",
             "description": "Klien chat Telechat (TUI Cashew) + konfigurasi /etc/telechat.",
             "author": "TSIX",
             "needReboot": false,
@@ -1959,7 +1959,7 @@
         },
         {
             "name": "telechatd",
-            "version": "1.1.0",
+            "version": "1.1.1",
             "description": "Daemon Telechat: relay pesan multi-klien + konfigurasi /etc/telechatd.",
             "author": "TSIX",
             "needReboot": false,
@@ -1986,7 +1986,7 @@
         },
         {
             "name": "novatalk",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "NovaTalk: console chat client for telechatd.",
             "author": "TSIX",
             "needReboot": false,

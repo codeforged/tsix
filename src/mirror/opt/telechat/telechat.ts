@@ -1,13 +1,15 @@
 /**
- * telechat.ts — 💬 TeleChat Client: Chat GUI E2E antar node TSIX
+ * telechat.ts — 💬 TeleChat Client: GUI chat dengan enkripsi link client-server
  *
  * Client (GUI) untuk server chat /opt/telechatd/telechatd.ts (daemon headless).
  *
- * Keamanan E2E (ditiru dari air-type):
+ * Keamanan transport (BUKAN E2EE):
  *   - Handshake RSA (public key server + fingerprint) → negosiasi session key
  *     ChaCha20-Poly1305 32-byte yang DINAMIS per koneksi (bukan key statis).
- *   - Anti-MITM via known_hosts (fingerprint server, seperti SSH).
- *   - Setelah handshake, semua payload chat dienkripsi end-to-end per link.
+ *   - known_hosts memakai trust-on-first-use: mendeteksi perubahan kunci setelah
+ *     koneksi pertama; verifikasi fingerprint awal lewat kanal tepercaya.
+ *   - Payload dienkripsi pada link client↔server. Server mendekripsi dan dapat
+ *     membaca pesan sebelum meneruskannya; ini bukan enkripsi end-to-end.
  *
  * Identitas 3 lapis (spek §2.1):
  *   - clientId : UUID persisten di /etc/telechat/config.json — TIDAK berubah
@@ -340,7 +342,7 @@ export const main = Program(async (args: string[]) => {
 
   // Status bar bawah
   const statusBar = new TStatusBar("status");
-  statusBar.text = `📡 ${serverAddr || "?"}:${port} · 🔒 E2E chacha20 (RSA handshake)`;
+  statusBar.text = `📡 ${serverAddr || "?"}:${port} · 🔒 Link ChaCha20 · server dapat membaca`;
   form.add(statusBar);
 
   // Timer managed (TTimer) — auto-cleanup saat form ditutup.
@@ -687,7 +689,7 @@ export const main = Program(async (args: string[]) => {
         return false;
       }
 
-      // Anti-MITM: the fingerprint is recomputed from the key, then pinned.
+      // TOFU: recompute and pin the fingerprint; later key changes are rejected.
       const check = await checkServerKey(fs, serverAddr, serverPub, fp);
       if (!check.ok) {
         setStatus(`⚠️ Server key rejected: ${check.message}`);
@@ -720,7 +722,7 @@ export const main = Program(async (args: string[]) => {
       await net.ioctl(fd, 0x1001, { port: clientLocalPort, sessionKey });
       await new Promise((r) => setTimeout(r, 200));
 
-      setStatus(`✅ Connected · 🔒 E2E chacha20 · fp ${fp.slice(0, 12)}…`);
+      setStatus(`✅ Connected · 🔒 Link encrypted · server-readable · fp ${fp.slice(0, 12)}…`);
       await std.log(
         `[telechat] ✅ Handshake OK dengan ${serverAddr}:${port} (fp ${fp.slice(0, 12)}…)`,
         "telechat",
@@ -1069,7 +1071,7 @@ export const main = Program(async (args: string[]) => {
     } catch (_) {
       /* ignore */
     }
-    statusBar.text = `📡 ${serverAddr}:${port} · 🔒 E2E chacha20 (RSA handshake)`;
+    statusBar.text = `📡 ${serverAddr}:${port} · 🔒 Link ChaCha20 · server dapat membaca`;
 
     // Mulai recv loop + heartbeat
     startRecvLoop();

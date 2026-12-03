@@ -1,15 +1,15 @@
 /**
- * telechatd.ts — 💬 TeleChat Server: hub chat E2E headless (CLI daemon)
+ * telechatd.ts — 💬 TeleChat Server: hub chat dengan enkripsi link client-server
  *  dd
  * Server chat real-time antar node TSIX. Headless daemon — TIDAK ada GUI; yang
  * punya GUI hanya client (telechat). Pola seperti air-type-server.
  *
- * Keamanan E2E (ditiru dari air-type):
+ * Keamanan transport (BUKAN E2EE):
  *   - Handshake RSA (client minta public key → kirim session key terenkripsi
  *     RSA) → tiap koneksi punya session key ChaCha20-Poly1305 yang DINAMIS.
- *   - Server mendekripsi paket per-koneksi HANYA untuk routing protokol &
- *     pencatatan chat log, lalu meneruskan (relay) terenkripsi ke anggota room
- *     lain. Enkripsi link client↔server, bukan relay antar-client.
+ *   - Server mendekripsi setiap paket dan dapat membaca isi pesan untuk routing
+ *     serta pencatatan chat, lalu mengenkripsi ulang saat relay ke anggota room.
+ *     Enkripsi hanya melindungi link client↔server; server bukan carrier buta.
  *
  * Identitas 3 lapis (spek §2.1):
  *   - sid        : sid jaringan socket (addr:port) — HANYA untuk routing.
@@ -44,6 +44,9 @@ const CONFIG_PATH = `${CONFIG_DIR}/config.json`;
 const USERS_PATH = `${CONFIG_DIR}/users.json`;
 const ROOMS_PATH = `${CONFIG_DIR}/rooms.json`;
 const LOG_DIR = `${CONFIG_DIR}/logs`;
+const CSV_LOG_DIR = "/var/log/telechatd";
+const CSV_LOG_PATH = `${CSV_LOG_DIR}/chatlog.csv`;
+const CSV_LOG_HEADER = "timestamp,room,nickname,client_id,message";
 const FLAG = PacketFlags.FLAG_DATA;
 const LOBBY = "#lobby";
 const PID_FILE = `/tmp/telechatd.pid`;
@@ -286,6 +289,44 @@ export const main = Program(async (args: string[]) => {
       /* non-fatal */
     }
   }
+  function csvField(value: string): string {
+    return `"${value.replace(/"/g, '""')}"`;
+  }
+  async function readOrInitializeCsvLog(): Promise<string> {
+    if (!(await fs.mkdir(CSV_LOG_DIR))) {
+      throw new Error(`Could not create chat log directory ${CSV_LOG_DIR}`);
+    }
+
+    const stat = await fs.stat(CSV_LOG_PATH);
+    const existing = stat ? (await fs.readFile(CSV_LOG_PATH)) || "" : "";
+    if (existing) return existing;
+
+    const initialContents = `${CSV_LOG_HEADER}\r\n`;
+    if (!(await fs.writeFile(CSV_LOG_PATH, initialContents))) {
+      throw new Error(`Could not initialize chat log at ${CSV_LOG_PATH}`);
+    }
+    return initialContents;
+  }
+  async function logCsvChatMessage(room: string, peer: Peer, text: string) {
+    const existing = await readOrInitializeCsvLog();
+    const row = [
+      new Date().toISOString(),
+      room,
+      peer.nick,
+      peer.clientId,
+      text,
+    ]
+      .map(csvField)
+      .join(",");
+    const separator = !existing.endsWith("\n") ? "\r\n" : "";
+
+    if (!(await fs.writeFile(CSV_LOG_PATH, `${existing}${separator}${row}\r\n`))) {
+      throw new Error(`Could not write chat log to ${CSV_LOG_PATH}`);
+    }
+  }
+  async function initializeCsvChatLog(): Promise<void> {
+    await readOrInitializeCsvLog();
+  }
   /** Catat pesan obrolan (dilewati bila logMessageContent=false). */
   async function logChat(room: string, peer: Peer, text: string) {
     if (!cfg.logMessageContent) return;
@@ -310,6 +351,17 @@ export const main = Program(async (args: string[]) => {
   if (!ok) {
     await std.print(`❌ Port ${cfg.port} sudah dipakai.\n`);
     return;
+  }
+
+  if (cfg.logMessageContent) {
+    try {
+      await initializeCsvChatLog();
+    } catch (e: any) {
+      await std.log(
+        `[telechatd] Gagal menyiapkan CSV chat log: ${e?.message || e}`,
+        "telechatd",
+      );
+    }
   }
 
   await std.print(
@@ -1115,6 +1167,16 @@ export const main = Program(async (args: string[]) => {
       // Relay ke anggota room lain (sender tidak menerima ulang).
       await relayToRoom(room, chat, sidOf(peer));
       await logChat(room, peer, text);
+      if (cfg.logMessageContent) {
+        try {
+          await logCsvChatMessage(room, peer, text);
+        } catch (e: any) {
+          await std.log(
+            `[telechatd] Gagal menulis CSV chat log: ${e?.message || e}`,
+            "telechatd",
+          );
+        }
+      }
       return;
     }
 
@@ -1183,7 +1245,7 @@ export const main = Program(async (args: string[]) => {
   }
 
   // ────────────────────────────────────────────────────────────
-  // PAKET MASUK (handshake E2E + chat terenkripsi)
+  // PAKET MASUK (handshake enkripsi client-server + chat terenkripsi saat transit)
   // ────────────────────────────────────────────────────────────
   async function handlePacket(pkt: any) {
     const sid = `${pkt.src}:${pkt.port}`;
@@ -1236,7 +1298,7 @@ export const main = Program(async (args: string[]) => {
           cfg.port,
         );
         await std.log(
-          `[telechatd] 🔐 Client ${sid} handshake OK — E2E session aktif.`,
+          `[telechatd] 🔐 Client ${sid} handshake OK — encrypted client-server link aktif (server dapat membaca pesan).`,
           "telechatd",
         );
       } catch (e: any) {
@@ -1248,7 +1310,7 @@ export const main = Program(async (args: string[]) => {
       return;
     }
 
-    // Chat (terenkripsi) — dekripsi manual per-koneksi untuk routing protokol
+    // Chat terenkripsi saat transit — server mendekripsi per-koneksi untuk diproses.
     const client = clients.get(sid);
     if (!client) return;
     client.lastSeen = Date.now();

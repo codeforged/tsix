@@ -6,7 +6,8 @@
  *   2. Tulis config.json default (bila belum ada).
  *   3. Pastikan direktori log /etc/telechatd/logs ada.
  *   4. Jadikan world-writable (0o777) agar data mudah diakses.
- *   5. Periksa identitas RSA (/etc/keys/rsa) — server butuh untuk handshake E2E.
+ *   5. Periksa identitas RSA (/etc/keys/rsa) — dipakai untuk handshake enkripsi client-server,
+ *      bukan E2EE.
  *
  * Alasan (keputusan arsitektur, 2026-08-16):
  *   - install.ts / vfs-bootstrap.ts / sync-vfs.ts harus tetap GENERIK (sync
@@ -96,7 +97,7 @@ export const main = Program(async () => {
     );
   }
 
-  // 5. Periksa identitas RSA — server butuh untuk handshake E2E.
+  // 5. Periksa identitas RSA — server memakainya untuk handshake enkripsi client-server.
   let rsaOk = false;
   try {
     const pub = await fs.readFile(`${RSA_DIR}/id_rsa.pub`);

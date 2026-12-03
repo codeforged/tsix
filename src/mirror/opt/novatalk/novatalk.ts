@@ -308,7 +308,7 @@ export const main = Program(async (args: string[]) => {
         status = "connected";
         lastSeen = Date.now();
         if (session.warning) fail(session.warning);
-        note(`encrypted session, server fingerprint ${session.fingerprint}`);
+        note(`encrypted client-server link (server can read messages), fingerprint ${session.fingerprint}`);
         room = LOBBY;
         void receive(session);
         await join();
