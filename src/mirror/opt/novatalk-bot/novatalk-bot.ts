@@ -4,15 +4,13 @@
  *   sudo novatalk-bot setup | start | stop | status | run
  *
  * It joins telechatd like any user and answers only messages that mention it
- * ("@gemini ..."). Only those messages and its own answers are sent to the
- * Gemini API; the rest of the room stays in the room.
+ * ("@deepseek ..."). Only those messages and its own answers are sent to the
+ * DeepSeek API; the rest of the room stays in the room.
  *
- * It uses the official SDK (`@google/genai` on the host), so it is listed in
- * `src/common/TrustedPrograms.ts`; it must be root-owned and run by root.
+ * It uses DeepSeek's OpenAI-compatible Chat Completions API.
  *
  * Settings live in /etc/novatalk-bot/novatalk-bot.conf (root only: it holds the API key).
  */
-import { GoogleGenAI } from "@google/genai";
 import { Program, std, shell, net, fs } from "@tsix/Application";
 import { DEFAULT_PORT, FLAG, LOBBY, openSession, sanitize, Session } from "@tsix/telechat-client";
 
@@ -20,6 +18,7 @@ const NAME = "novatalk-bot";
 const CONFIG_DIR = "/etc/novatalk-bot";
 const CONFIG_PATH = `${CONFIG_DIR}/novatalk-bot.conf`;
 const PID_FILE = "/var/run/novatalk-bot.pid";
+const DEFAULT_API_URL = "https://api.deepseek.com";
 
 const MAX_QUESTION = 2000;
 const MAX_ANSWER = 1500;
@@ -36,7 +35,7 @@ const USAGE = `Usage: sudo ${NAME} <command>
   status   show whether it is running
   run      run in the foreground (for debugging)
 
-Get a Gemini API key at https://aistudio.google.com/apikey
+Get a DeepSeek API key at https://platform.deepseek.com/api_keys
 `;
 
 export interface BotConfig {
@@ -47,7 +46,7 @@ export interface BotConfig {
     clientId: string;
     apiKey: string;
     model: string;
-    /** Alternative API base URL; empty = Google's. */
+    /** Alternative API base URL; empty = DeepSeek's. */
     apiUrl: string;
     /** Answers per minute and per day, to protect the free quota. */
     maxPerMinute: number;
@@ -65,14 +64,15 @@ export interface Exchange {
 export function withDefaults(raw: any): BotConfig {
     const positive = (v: any, fallback: number) => (Number(v) > 0 ? Math.floor(Number(v)) : fallback);
     const room = String(raw?.room || LOBBY);
+    const configuredModel = String(raw?.model || "");
     return {
         server: String(raw?.server || ""),
         port: positive(raw?.port, DEFAULT_PORT),
         room: room.startsWith("#") ? room : "#" + room,
-        nickname: String(raw?.name || "gemini"),
+        nickname: String(raw?.name || "deepseek"),
         clientId: String(raw?.client_id || ""),
         apiKey: String(raw?.api_key || ""),
-        model: String(raw?.model || "gemini-3.5-flash-lite"),
+        model: /^gemini(?:-|$)/i.test(configuredModel) ? "deepseek-chat" : configuredModel || "deepseek-chat",
         apiUrl: String(raw?.api_url || ""),
         maxPerMinute: positive(raw?.max_per_minute, 5),
         maxPerDay: positive(raw?.max_per_day, 200),
@@ -139,32 +139,75 @@ export function buildInput(history: Exchange[], from: string, question: string):
     return (past ? `Earlier in this room:\n${past}\n\n` : "") + `${from} asks: ${question}`;
 }
 
-export interface Interactions {
-    create(params: any, options?: any): Promise<{ output_text?: string }>;
+export interface ChatCompletionRequest {
+    model: string;
+    messages: Array<{ role: "system" | "user"; content: string }>;
+    stream: false;
 }
 
-export function createClient(cfg: BotConfig): Interactions {
-    const ai = new GoogleGenAI({ apiKey: cfg.apiKey, ...(cfg.apiUrl ? { httpOptions: { baseUrl: cfg.apiUrl } } : {}) });
-    return ai.interactions as unknown as Interactions;
+interface ChatCompletionResponse {
+    choices?: Array<{ message?: { content?: string } }>;
+    error?: { message?: string };
 }
 
-export async function askModel(cfg: BotConfig, input: string, client: Interactions): Promise<string> {
-    const interaction = await client.create(
+export interface DeepSeekClient {
+    create(params: ChatCompletionRequest, options?: { timeout_ms?: number }): Promise<ChatCompletionResponse>;
+}
+
+export function createClient(cfg: BotConfig, request: typeof fetch = fetch): DeepSeekClient {
+    const baseUrl = (cfg.apiUrl || DEFAULT_API_URL).replace(/\/+$/, "");
+    const endpoint = baseUrl.endsWith("/chat/completions") ? baseUrl : `${baseUrl}/chat/completions`;
+    return {
+        async create(params, options) {
+            const response = await request(endpoint, {
+                method: "POST",
+                headers: {
+                    authorization: `Bearer ${cfg.apiKey}`,
+                    "content-type": "application/json",
+                },
+                body: JSON.stringify(params),
+                signal: AbortSignal.timeout(options?.timeout_ms ?? 30000),
+            });
+            if (!response.ok) {
+                const body = await response.text();
+                let message = "";
+                try {
+                    message = String((JSON.parse(body) as ChatCompletionResponse).error?.message || "");
+                } catch (_) {
+                    // The HTTP status remains useful when the provider sends a non-JSON error body.
+                }
+                throw Object.assign(
+                    new Error(`DeepSeek API returned HTTP ${response.status}${message ? `: ${message}` : ""}`),
+                    { status: response.status },
+                );
+            }
+            return await response.json() as ChatCompletionResponse;
+        },
+    };
+}
+
+export async function askModel(cfg: BotConfig, input: string, client: DeepSeekClient): Promise<string> {
+    const completion = await client.create(
         {
             model: cfg.model,
-            input,
-            system_instruction:
-                `You are "${cfg.nickname}", an AI member of a small terminal chat room. ` +
-                "Answer in the language of the question. Be brief: a few short sentences, plain text, no Markdown. " +
-                "Each request continues one ongoing conversation: answer directly, without greeting " +
-                "or addressing the person by name (the name is added for you). " +
-                "You have no internet access and no live data. For weather, news, prices, the time or anything " +
-                "else that changes, say you cannot check it. Never guess or invent it.",
-            store: false,
+            messages: [
+                {
+                    role: "system",
+                    content:
+                        `You are "${cfg.nickname}", an AI member of a small terminal chat room. ` +
+                        "Answer in the language of the question. Be brief: a few short sentences, plain text, no Markdown. " +
+                        "Each request continues one ongoing conversation: answer directly, without greeting " +
+                        "or addressing the person by name (the name is added for you). " +
+                        "You have no internet access and no live data. For weather, news, prices, the time or anything " +
+                        "else that changes, say you cannot check it. Never guess or invent it.",
+                },
+                { role: "user", content: input },
+            ],
+            stream: false,
         },
         { timeout_ms: 30000 },
     );
-    const text = String(interaction?.output_text || "").trim();
+    const text = String(completion?.choices?.[0]?.message?.content || "").trim();
     if (!text) throw new Error("the API returned no text");
     return text;
 }
@@ -284,7 +327,7 @@ async function setup(): Promise<void> {
     cfg.port = parseInt(await ask("Port", String(cfg.port))) || DEFAULT_PORT;
     cfg.nickname = await ask("Bot name", cfg.nickname);
     cfg.model = await ask("Model", cfg.model);
-    const key = (await std.readPassword(`Gemini API key${cfg.apiKey ? " [keep current]" : ""}: `)).trim();
+    const key = (await std.readPassword(`DeepSeek API key${cfg.apiKey ? " [keep current]" : ""}: `)).trim();
     if (key) cfg.apiKey = key;
     await writeConf(formatConf(cfg));
     await std.print(`Saved to ${CONFIG_PATH} (root only). Start the bot with: sudo ${NAME} start\n`);
@@ -367,7 +410,7 @@ async function serve(cfg: BotConfig, foreground: boolean): Promise<void> {
                         announced = true;
                         await say(
                             `Hi, I am an AI bot. Mention @${cfg.nickname} to ask me. ` +
-                                "Messages that mention me are sent to Google.",
+                                "Messages that mention me are sent to DeepSeek.",
                         );
                     }
                 } else if (msg.t === "chat" && msg.room === cfg.room) {

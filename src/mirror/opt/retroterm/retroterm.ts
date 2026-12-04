@@ -443,6 +443,7 @@ export const main = Program(async (args: string[]) => {
     }
 
     async function termWrite(text: string) {
+        if (text.includes("\x07")) void app.notifyDesktop("RetroTerm", "Terminal bell");
         if (domePid)
             await shell.send(domePid, {
                 type: "TERM_OUTPUT",

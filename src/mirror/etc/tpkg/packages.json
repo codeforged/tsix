@@ -1817,8 +1817,8 @@
         },
         {
             "name": "retroterm",
-            "version": "1.0.0",
-            "description": "Terminal bergaya retro CRT.",
+            "version": "1.0.1",
+            "description": "Terminal bergaya retro CRT dengan notifikasi Asteracea untuk BEL.",
             "author": "TSIX",
             "needReboot": false,
             "depends": [
@@ -1986,8 +1986,8 @@
         },
         {
             "name": "novatalk",
-            "version": "1.0.1",
-            "description": "NovaTalk: console chat client for telechatd.",
+            "version": "1.0.2",
+            "description": "NovaTalk: console chat client for telechatd with desktop message notifications.",
             "author": "TSIX",
             "needReboot": false,
             "items": [
@@ -2010,7 +2010,7 @@
         {
             "name": "novatalk-bot",
             "version": "1.0.0",
-            "description": "AI bot (Gemini) that joins a TeleChat room as a member, run as a daemon.",
+            "description": "AI bot (DeepSeek) that joins a TeleChat room as a member, run as a daemon.",
             "author": "TSIX",
             "needReboot": false,
             "items": [

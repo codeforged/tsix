@@ -24,6 +24,7 @@ import {
 const HISTORY_LIMIT = 500;
 /** telechatd broadcasts presence every 5 s, so this much silence means trouble. */
 const SILENCE_MS = 20000;
+const AST_IDENTITY = "3ec3ffe9-e0a6-411f-b7e3-c9ff0b00556c";
 
 const HELP = `Usage: novatalk <server> [port] [nick]
 
@@ -186,6 +187,13 @@ export const main = Program(async (args: string[]) => {
     };
     const note = (text: string) => push(room, { from: "*", text, sys: true });
     const fail = (text: string) => push(room, { from: "!", text, err: true });
+    const pushDesktopNotif = async (title: string, message: string) => {
+        try {
+            await shell.send(AST_IDENTITY, { type: "DESKTOP_NOTIF", title, message });
+        } catch (e: any) {
+            await std.log(`desktop notification failed: ${e?.message || e}`, "novatalk");
+        }
+    };
 
     // ── Network ──
     const send = async (message: Record<string, unknown>) => {
@@ -239,8 +247,11 @@ export const main = Program(async (args: string[]) => {
             void saveConfig();
             note(`you are ${nickname} (${msg.role || "guest"})`);
         } else if (msg.t === "chat") {
-            push(target, { from: String(msg.from), text, ts: msg.ts });
-            if (String(msg.from) !== nickname) void std.print("\x07");
+            const from = sanitize(msg.from);
+            push(target, { from, text, ts: msg.ts });
+            if (from && from !== nickname) {
+                void pushDesktopNotif(`💬 ${from} · ${target}`, sanitize(text));
+            }
         } else if (msg.t === "sys") {
             push(target, { from: "*", text, ts: msg.ts, sys: true });
         } else if (msg.t === "rooms" && Array.isArray(msg.list)) {
