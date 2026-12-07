@@ -203,26 +203,44 @@ Mapping UI mengikuti `setPos()` dari aplikasi web JayaLaras lama. `idx` adalah i
 
 Setiap lampu adalah output independen. Tidak ada lagi relasi parent antara Teras dan Paviliun.
 
+### Peta switch fisik (denah Wisma Firdaus)
+
+Huruf mengikuti gambar denah; `pin` adalah nomor input MCP23017 pada
+`/dev/mcp-sw` (0–7 = GPA0–GPA7, 8–15 = GPB0–GPB7).
+
+| Saklar | Pin input | Output relay |
+| :----: | --------: | ------------ |
+|   A    |        15 | port 9 (teras depan) + port 4 (ruang kerja), multi-state |
+|   B    |         8 | port 8 (ruang tengah belakang) + port 3 (ruang tengah depan), multi-state |
+|   C    |        11 | port 12 (teras belakang); port 5 (taman) tidak lagi dikontrol |
+|   D    |         3 | port 7 (dapur) |
+|   E    |         9 | port 11 (WC utama) |
+|   F    |         7 | port 15 (kamar utama) |
+|   G    |         2 | port 2 (kamar anak) |
+|   H    |        12 | port 10 (WC kamar) |
+
 ### Logika switch multi-state
 
 Mapping legacy yang dipertahankan:
 
-- Switch pin 7: mode multi-state untuk Kamar Utama.
-- Switch pin 8: mode multi-state untuk Ruang Tengah Belakang.
-- Switch pin 15: mode multi-state untuk Ruang Tengah Depan dengan aturan dusk.
-- Switch pin 15 memetakan ke lampu port 9 pada mode normal.
-- Switch pin 9 memetakan ke lampu port 11, yaitu WC Utama.
-- Switch pin 8 memetakan ke lampu port 8.
-- Switch pin 3 memetakan ke lampu port 7.
-- Switch pin 7 memetakan ke lampu port 15.
-- Switch pin 12 memetakan ke lampu port 10.
-- Switch pin 11 mempertahankan perilaku sensor khusus untuk port 12 dan WC Kamar.
+- Switch pin 15: multi-state 4 langkah untuk teras depan (port 9) dan ruang
+  kerja (port 4), dengan aturan dusk.
+- Switch pin 8: multi-state 3 langkah untuk ruang tengah belakang (port 8) dan
+  ruang tengah depan (port 3).
+- Switch pin 7: mapping normal ke port 15 (kamar utama); multi-state kamar
+  utama dinonaktifkan seperti NOS.
+- Switch pin 9: mapping ke port 11 (WC Utama).
+- Switch pin 3: mapping ke port 7 (dapur).
+- Switch pin 12: mapping ke port 10 (WC Kamar).
+- Switch pin 2: mapping ke port 2 (kamar anak).
+- Switch pin 11 (saklar sentuh C) mengontrol port 12 (Teras Belakang) ON/OFF;
+  tidak mengubah port 5 (Taman).
 
 Switch WC Utama menggunakan pin 9 dan relay port 11. Pin switch asli disimpan sebelum remapping agar kondisi OFF tidak salah dianggap sebagai sensor khusus pin 11.
 
 ### Logika dusk
 
-Untuk Ruang Tengah Depan, service mempertahankan aturan NOS:
+Untuk switch pin 15 (teras depan & ruang kerja), service mempertahankan aturan NOS:
 
 - malam: jam `>= 18:00` atau `< 05:00`
 - siang: mapping multi-state berbeda

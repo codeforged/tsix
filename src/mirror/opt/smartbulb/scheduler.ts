@@ -6,9 +6,9 @@
  * menyentuh MCP23017 langsung.
  *
  * Aturan jadwal (waktu lokal Raspberry Pi):
- *   1. 18:00–04:00  → ON  teras depan (9), teras belakang (12)
- *   2. 06:00–17:00  → OFF teras depan (9), teras belakang (12)
- *   3. 23:00–03:00  → OFF kamar anak (2), ruang tengah depan (3) & belakang (8)
+ *   1. 18:00–04:59  → ON  teras depan (9), teras belakang (12)
+ *   2. 06:00–09:59  → OFF teras depan (9), teras belakang (12)
+ *   3. 23:00–01:59  → OFF kamar anak (2)
  *
  * Jam di luar aturan TIDAK disentuh → kontrol manual/saklar tetap dihormati.
  * Tiap dijalankan: REGISTER → GET state → SET hanya port yang berubah →
@@ -52,9 +52,9 @@ export default class SmartBulbScheduler {
       await std.println("Scheduler lampu otomatis JayaLaras (client IPC ke jayalaras.service).");
       await std.println("");
       await std.println("Aturan jadwal:");
-      await std.println("  1) 18:00-04:00  ON  teras depan, teras belakang");
-      await std.println("  2) 06:00-17:00  OFF teras depan, teras belakang");
-      await std.println("  3) 23:00-03:00  OFF kamar anak, ruang tengah depan & belakang");
+      await std.println("  1) 18:00-04:59  ON  teras depan (port 9), teras belakang (port 12)");
+      await std.println("  2) 06:00-09:59  OFF teras depan (port 9), teras belakang (port 12)");
+      await std.println("  3) 23:00-01:59  OFF kamar anak (port 2)");
       await std.println("");
       await std.println("Usage:");
       await std.println("  scheduler.js          # jalankan sekali");
@@ -71,9 +71,9 @@ export default class SmartBulbScheduler {
     );
 
     // ── Keputusan jadwal per port ──
-    const night = inRange(h, 18, 4); // aturan 1 (>=18:00 s.d. <=04:00)
-    const day = inRange(h, 6, 17); // aturan 2 (>=06:00 s.d. <=17:00)
-    const lateNight = inRange(h, 23, 3); // aturan 3 (>=23:00 s.d. <=03:00)
+    const night = inRange(h, 18, 4); // aturan 1 (18:00 s.d. 04:59)
+    const day = inRange(h, 6, 9); // aturan 2 (06:00 s.d. 09:59)
+    const lateNight = inRange(h, 23, 1); // aturan 3 (23:00 s.d. 01:59)
 
     const desired = new Map<number, boolean>();
     if (night) {
@@ -86,8 +86,8 @@ export default class SmartBulbScheduler {
     }
     if (lateNight) {
       desired.set(P_KAMAR_ANAK, false);
-      desired.set(P_RUANG_TENGAH_DEPAN, false);
-      desired.set(P_RUANG_TENGAH_BELAKANG, false);
+      //desired.set(P_RUANG_TENGAH_DEPAN, false);
+      //desired.set(P_RUANG_TENGAH_BELAKANG, false);
     }
 
     if (dry || desired.size === 0) {

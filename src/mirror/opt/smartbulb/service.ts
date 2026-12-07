@@ -295,7 +295,6 @@ export default class SmartBulbService {
       if (raw === null) return;
       for (let i = 0; i < 16; i++) {
         let pin = i;
-        const switchPin = pin;
         const value = (raw >> pin) & 0x01;
         if (value === swStates[pin]) continue;
         swStates[pin] = value;
@@ -367,17 +366,13 @@ export default class SmartBulbService {
           else if (pin === 12) pin = 10;
           else if (pin === 11) {
             pin = 12;
-            if (value === 1) turnOff(5);
-            else turnOn(5);
           }
 
-          // aktif-low: state 0 = tombol ditekan → lampu ON (kecuali kamar mandi
-          // pin 11 pakai sensor gerak → dibalik di cabang pin==11 di atas)
+          // Aktif-low: state 0 = saklar ditekan → lampu ON, state 1 → OFF.
           if (value === 0) {
             turnOn(pin);
           } else {
-            if (switchPin === 11) turnOn(pin);
-            else turnOff(pin);
+            turnOff(pin);
           }
         }
         manual = 1;
