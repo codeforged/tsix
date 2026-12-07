@@ -1,0 +1,6 @@
+# Smart Bulb — jadwal lampu otomatis (JayaLaras). Jalan tiap 5 menit via
+# /opt/smartbulb/scheduler.js (client IPC ke jayalaras.service):
+#   1) 18:00-04:59 ON  teras depan (9), teras belakang (12)
+#   2) 06:00-09:59 OFF teras depan (9), teras belakang (12)
+#   3) 23:00-01:59 OFF kamar anak (2)
+*/5 * * * * /opt/smartbulb/scheduler.js

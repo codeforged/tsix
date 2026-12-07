@@ -348,7 +348,10 @@ npm run distro:twrapper -- --check              # show the plan, write nothing
 npm run distro:twrapper                         # development image (src/mirror/ + install-time database)
 npm run distro:twrapper -- --no-mirror          # production image (prebuilt system.db)
 npm run distro:twrapper -- --recipe scripts/twrapper/iot-edition.json
+npm run distro:twrapper -- --recipe scripts/twrapper/smartbulb.json --no-mirror
 ```
+
+`smartbulb.json` is a slim MCP23017/TTP223 appliance recipe: base system, TDE, Cashew, and the smartbulb package, with `service.js --hw` and `crond` started at boot.
 
 A **production image** (`--no-mirror`) is meant for end users:
 

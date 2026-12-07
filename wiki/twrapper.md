@@ -89,6 +89,7 @@ Aturan validasi:
 | `installedPackages`, `repositoryPackages`   | Array string tidak kosong.                                     |
 | Nama paket                                  | Unik lintas dua daftar; cocok `^[a-zA-Z0-9][a-zA-Z0-9+._-]*$`. |
 | `outputDirectory`                           | Path relatif; **wajib** di dalam `distro/`.                    |
+| `rootfsOverrides`                           | Opsional; objek path VFS absolut → path sumber relatif repo. Tidak boleh mengganti `/etc/tpkg/packages.json`. |
 
 ### installedPackages vs repositoryPackages
 
@@ -143,6 +144,17 @@ Tiga berkas berikut **selalu menimpa** hasil paket (dipakai untuk rasa distro):
 - `scripts/twrapper/rootfs/etc/tpkg/config.json` → `src/mirror/etc/tpkg/config.json`
 
 Contohnya `rc.local` menjalankan `tpkgd` saat boot dan `config.json` menunjuk `localhost:8080` sebagai repo default.
+
+Recipe juga bisa menimpa berkas rootfs lain lewat `rootfsOverrides` (path VFS absolut → path sumber relatif repo). Override diterapkan **setelah** template default, jadi bisa mengganti `/etc/rc.local`, `/etc/crontab`, dan sejenisnya:
+
+```json
+"rootfsOverrides": {
+    "/etc/rc.local": "scripts/twrapper/smartbulb/rc.local",
+    "/etc/crontab": "scripts/twrapper/smartbulb/crontab"
+}
+```
+
+Jika recipe mengganti `/etc/crontab`, build produksi (`--no-mirror`) mempertahankan jadwal itu alih-alih mengosongkannya. Contoh lengkap ada di `scripts/twrapper/smartbulb.json`.
 
 Baris `export PATH=` di `etc/profile` **dihasilkan saat build** dari paket yang
 terpasang: direktori sistem (`/bin`, `/sbin`, `/usr/bin`, `/usr/local/bin`),

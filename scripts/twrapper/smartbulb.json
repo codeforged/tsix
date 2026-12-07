@@ -1,0 +1,41 @@
+{
+    "schemaVersion": 1,
+    "distro": {
+        "id": "smartbulb",
+        "name": "TSIX Smartbulb",
+        "version": "0.1.0",
+        "status": "draft",
+        "description": "Distro TSIX ramping untuk pengendali lampu JayaLaras (MCP23017 + TTP223) di Raspberry Pi 2B.",
+        "purpose": [
+            "Menjalankan jayalaras.service sebagai pemilik relay dan saklar MCP23017.",
+            "Menyediakan control GUI lokal, setgpio, scheduler, dan web gateway legacy tanpa aplikasi umum."
+        ],
+        "features": [
+            "Tanpa Lantana, MySQL, OTA, dan aplikasi desktop umum agar image ringan.",
+            "Service smartbulb dan crond dijalankan otomatis saat boot.",
+            "Crontab jadwal teras dan kamar anak sudah terpasang."
+        ]
+    },
+    "outputDirectory": "distro/smartbulb",
+    "installedPackages": [
+        "base-system",
+        "coreutils",
+        "procutils",
+        "scheduler",
+        "tpkg",
+        "emerald",
+        "dome",
+        "asteracea",
+        "cashew",
+        "smartbulb"
+    ],
+    "repositoryPackages": [],
+    "rootfsOverrides": {
+        "/etc/rc.local": "scripts/twrapper/smartbulb/rc.local",
+        "/etc/crontab": "scripts/twrapper/smartbulb/crontab"
+    },
+    "installDefaults": {
+        "broker": "mqtt://127.0.0.1",
+        "port": 1883
+    }
+}

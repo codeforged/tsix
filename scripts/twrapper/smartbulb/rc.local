@@ -1,0 +1,17 @@
+#!/bin/tsh
+# TSIX Smartbulb appliance — JayaLaras
+# Urutan: service lampu dulu, lalu crond untuk jadwal, terakhir TDE lokal.
+
+/opt/smartbulb/service.js --hw
+
+# Jadwal otomatis dibaca dari /etc/crontab (dipasang lewat rootfsOverrides).
+/sbin/crond.js
+
+# Web UI legacy untuk LAN. Tanpa auth: jangan diekspos ke internet.
+#/opt/smartbulb/web-gateway.js
+
+# TDE untuk control.js lokal. Marker basi dibersihkan sebelum DOME start.
+rm -f /var/run/dome.ready
+/opt/dome/dome.js
+waitfile /var/run/dome.ready 10000
+/opt/asteracea/asteracea.js

@@ -37,6 +37,8 @@ interface Recipe {
     outputDirectory: string;
     installedPackages: string[];
     repositoryPackages: string[];
+    /** Override file rootfs per distro: path VFS absolut → path sumber relatif repo. */
+    rootfsOverrides?: Record<string, string>;
     /** Default prompt installer (broker/port), tanpa rahasia. Lihat scripts/lib/install-defaults.ts. */
     installDefaults?: InstallDefaults;
 }
@@ -130,6 +132,28 @@ function parseRecipe(value: any): Recipe {
     for (const name of names) {
         if (!/^[a-zA-Z0-9][a-zA-Z0-9+._-]*$/.test(name)) {
             throw new Error(`Invalid package name in recipe: ${name}`);
+        }
+    }
+    if (value.rootfsOverrides !== undefined) {
+        if (typeof value.rootfsOverrides !== "object" || Array.isArray(value.rootfsOverrides)) {
+            throw new Error("recipe.rootfsOverrides must be an object mapping VFS paths to relative source paths.");
+        }
+        for (const [vfsPath, source] of Object.entries(value.rootfsOverrides)) {
+            const normalized = vfsPath.replace(/\\/g, "/");
+            const parts = normalized.startsWith("/") ? normalized.slice(1).split("/") : [];
+            if (
+                !normalized.startsWith("/") ||
+                parts.length === 0 ||
+                parts.some((part) => part === "" || part === "." || part === "..")
+            ) {
+                throw new Error(`recipe.rootfsOverrides key must be a normalized absolute VFS path: ${vfsPath}`);
+            }
+            if (typeof source !== "string" || source === "") {
+                throw new Error(`recipe.rootfsOverrides['${vfsPath}'] must be a non-empty relative source path.`);
+            }
+            if (normalized === "/etc/tpkg/packages.json") {
+                throw new Error("recipe.rootfsOverrides cannot replace /etc/tpkg/packages.json.");
+            }
         }
     }
     value.installDefaults = validateInstallDefaults(value.installDefaults);
@@ -503,6 +527,11 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
     addSource(outputs, "scripts/twrapper/rootfs/etc/rc.local", "src/mirror/etc/rc.local", true);
     addSource(outputs, "scripts/twrapper/rootfs/etc/tpkg/config.json", "src/mirror/etc/tpkg/config.json", true);
 
+    // Override khas distro (mis. rc.local/crontab smartbulb) menang atas template default.
+    for (const [vfsPath, source] of Object.entries(recipe.rootfsOverrides ?? {})) {
+        addSource(outputs, source, `src/mirror${vfsPath.replace(/\\/g, "/")}`, true);
+    }
+
     // PATH di /etc/profile mengikuti paket yang benar-benar terpasang:
     // /opt/<app> hanya dimasukkan bila paket aplikasi itu ikut di image.
     const profile = outputs.get("src/mirror/etc/profile");
@@ -649,6 +678,7 @@ function buildRootfsDatabase(
     outputDirectory: string,
     mirrorFiles: Array<[string, OutputFile]>,
     release: string,
+    keepCrontab: boolean,
 ): Buffer {
     const stage = fs.mkdtempSync(path.join(os.tmpdir(), "twrapper-rootfs-"));
     const dbPath = path.join(outputDirectory, DB_FILE);
@@ -670,7 +700,7 @@ function buildRootfsDatabase(
                 stage,
                 path.join(outputDirectory, "src", "common"),
                 "TWRAPPER",
-                { binaryOnly: true },
+                { binaryOnly: true, keepCrontab },
             );
             if (!rootPasswordSeeded) {
                 throw new Error("Production image must not ship /etc/shadow; root has to stay locked until install.");
@@ -758,7 +788,12 @@ function writePlan(plan: ReturnType<typeof buildPlan>): void {
 
     // Setelah src/common tertulis (populateRootfs menyalinnya ke /lib/common).
     if (noMirror) {
-        const dbBytes = buildRootfsDatabase(outputDirectory, mirrorFiles, releaseFile(plan.recipe, readKernelVersion()));
+        const dbBytes = buildRootfsDatabase(
+            outputDirectory,
+            mirrorFiles,
+            releaseFile(plan.recipe, readKernelVersion()),
+            plan.recipe.rootfsOverrides?.["/etc/crontab"] !== undefined,
+        );
         generatedFiles.push({ path: DB_FILE, sha256: sha256(dbBytes) });
         console.log(
             `[twrapper] rootfs: ${mirrorFiles.length} files -> ${DB_FILE} (${(dbBytes.length / 1024).toFixed(0)} KB)`,

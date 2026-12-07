@@ -81,6 +81,8 @@ export interface ImageOptions {
      * `/var/lib/tpkg/repo/**` (sumber paket yang dilayani tpkgd node ini).
      */
     binaryOnly?: boolean;
+    /** Jangan kosongkan /etc/crontab (image appliance dengan jadwal bawaan). */
+    keepCrontab?: boolean;
 }
 
 /** Lokasi yang WAJIB tetap berisi `.ts` walau image produksi. */
@@ -278,15 +280,20 @@ export function populateRootfs(
         console.log(`[${label}] old /etc/fstab.json removed (moved to .conf)`);
     }
 
-    // Crontab dikosongkan (tidak membawa jadwal bawaan developer).
-    bkfs.touch(
-        "/etc/crontab",
-        "# /etc/crontab — empty for a fresh install.\n# Edit schedules with: crontab -e\n",
-        0,
-        0,
-        0o644,
-    );
-    console.log(`[${label}] /etc/crontab emptied`);
+    // Crontab dikosongkan (tidak membawa jadwal bawaan developer), kecuali
+    // image appliance yang memang membawa jadwal sendiri (keepCrontab).
+    if (options.keepCrontab) {
+        console.log(`[${label}] /etc/crontab kept (recipe override)`);
+    } else {
+        bkfs.touch(
+            "/etc/crontab",
+            "# /etc/crontab — empty for a fresh install.\n# Edit schedules with: crontab -e\n",
+            0,
+            0,
+            0o644,
+        );
+        console.log(`[${label}] /etc/crontab emptied`);
+    }
 
     return { rootPasswordSeeded };
 }
