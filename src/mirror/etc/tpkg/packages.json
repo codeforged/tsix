@@ -1855,6 +1855,10 @@
                     "dst": "/opt/smartbulb/bulbon.png"
                 },
                 {
+                    "src": "/opt/smartbulb/layoutrumah.png",
+                    "dst": "/opt/smartbulb/layoutrumah.png"
+                },
+                {
                     "src": "/opt/smartbulb/control.ts",
                     "dst": "/opt/smartbulb/control.ts"
                 },
