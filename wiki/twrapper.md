@@ -35,7 +35,7 @@ npm run distro:twrapper -- --recipe scripts/twrapper/lab.json
 
 ```mermaid
 flowchart LR
-    R["recipe (.json)<br/>installedPackages + repositoryPackages"]
+    R["recipe (.json)<br/>TPKG packages + npm optional dependencies"]
     C["Katalog paket<br/>src/mirror/etc/tpkg/packages.json"]
     B["build.ts"]
     O["Output distro<br/>distro/&lt;id&gt;/"]
@@ -79,6 +79,12 @@ Recipe adalah satu file JSON, misalnya `scripts/twrapper/imut.json`:
 }
 ```
 
+Untuk kebutuhan khusus distro, optional dependency npm bisa ditambahkan di recipe, misalnya:
+
+```json
+"npmOptionalDependencies": { "i2c-bus": "^5.2.3" }
+```
+
 Aturan validasi:
 
 | Field                                       | Aturan                                                         |
@@ -87,6 +93,7 @@ Aturan validasi:
 | `distro.id/name/version/status/description` | String tidak kosong.                                           |
 | `distro.purpose`, `distro.features`         | Array string tidak kosong.                                     |
 | `installedPackages`, `repositoryPackages`   | Array string tidak kosong.                                     |
+| `npmOptionalDependencies`                   | Opsional; objek nama paket npm → versi/range yang ditambahkan ke `optionalDependencies` dalam `package.json` distro. |
 | Nama paket                                  | Unik lintas dua daftar; cocok `^[a-zA-Z0-9][a-zA-Z0-9+._-]*$`. |
 | `outputDirectory`                           | Path relatif; **wajib** di dalam `distro/`.                    |
 | `rootfsOverrides`                           | Opsional; objek path VFS absolut → path sumber relatif repo. Tidak boleh mengganti `/etc/tpkg/packages.json`. |
@@ -95,6 +102,7 @@ Aturan validasi:
 
 - **`installedPackages`** — sudah terpasang di image sejak boot. File-nya disalin langsung ke lokasi VFS aslinya (`src/mirror/<dst>`), dan untuk item ber-`hostDst` ikut disalin ke path host-nya.
 - **`repositoryPackages`** — _tidak_ terpasang, tetapi tersedia di repository lokal di dalam image (`/var/lib/tpkg/repo/<pkg>/...`) sehingga bisa diuji dengan `tpkg install <pkg>`.
+- **`npmOptionalDependencies`** — modul npm yang ditambahkan ke `optionalDependencies` pada `package.json` hasil build. Dependensi tersebut dipasang bersama dependensi lainnya saat menjalankan `npm install` di distro.
 
 > Nama paket **harus** ada di katalog `src/mirror/etc/tpkg/packages.json`. Pastikan menjalankan `npm run tpkg:manifest` lebih dulu.
 

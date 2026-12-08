@@ -30,6 +30,9 @@
         "smartbulb"
     ],
     "repositoryPackages": [],
+    "npmOptionalDependencies": {
+        "i2c-bus": "^5.2.3"
+    },
     "rootfsOverrides": {
         "/etc/rc.local": "scripts/twrapper/smartbulb/rc.local",
         "/etc/crontab": "scripts/twrapper/smartbulb/crontab"

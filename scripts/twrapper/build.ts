@@ -37,6 +37,7 @@ interface Recipe {
     outputDirectory: string;
     installedPackages: string[];
     repositoryPackages: string[];
+    npmOptionalDependencies?: Record<string, string>;
     /** Override file rootfs per distro: path VFS absolut → path sumber relatif repo. */
     rootfsOverrides?: Record<string, string>;
     /** Default prompt installer (broker/port), tanpa rahasia. Lihat scripts/lib/install-defaults.ts. */
@@ -124,6 +125,20 @@ function parseRecipe(value: any): Recipe {
     assertStringArray(value.repositoryPackages, "recipe.repositoryPackages");
     if (typeof value.outputDirectory !== "string" || value.outputDirectory === "") {
         throw new Error("recipe.outputDirectory must be a non-empty string.");
+    }
+    if (value.npmOptionalDependencies !== undefined) {
+        const dependencies = value.npmOptionalDependencies;
+        if (typeof dependencies !== "object" || dependencies === null || Array.isArray(dependencies)) {
+            throw new Error("recipe.npmOptionalDependencies must be an object mapping npm package names to versions.");
+        }
+        for (const [name, version] of Object.entries(dependencies)) {
+            if (!/^(?:@[a-z0-9][a-z0-9._-]*\/)?[a-z0-9][a-z0-9._-]*$/.test(name)) {
+                throw new Error(`Invalid npm package name in recipe.npmOptionalDependencies: ${name}`);
+            }
+            if (typeof version !== "string" || version.trim() === "") {
+                throw new Error(`recipe.npmOptionalDependencies['${name}'] must be a non-empty version range.`);
+            }
+        }
     }
     const names = [...value.installedPackages, ...value.repositoryPackages];
     if (new Set(names).size !== names.length) {
@@ -309,7 +324,7 @@ function walkFiles(directory: string, base: string = ""): string[] {
     return result.sort();
 }
 
-function transformPackageJson(bytes: Buffer): Buffer {
+function transformPackageJson(bytes: Buffer, npmOptionalDependencies: Record<string, string>): Buffer {
     const pkg = JSON.parse(bytes.toString("utf8"));
     // Installer bernama `tsix:install`, bukan `install`: npm menjalankan script
     // bernama `install` otomatis setelah `npm install` (lifecycle hook).
@@ -318,6 +333,12 @@ function transformPackageJson(bytes: Buffer): Buffer {
     }
     if (pkg.scripts.install !== undefined) {
         throw new Error("Root package.json must not define scripts.install (npm runs it on `npm install`).");
+    }
+    if (Object.keys(npmOptionalDependencies).length > 0) {
+        pkg.optionalDependencies = {
+            ...pkg.optionalDependencies,
+            ...npmOptionalDependencies,
+        };
     }
     return Buffer.from(`${JSON.stringify(pkg, null, 2)}\n`, "utf8");
 }
@@ -578,7 +599,7 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
     if (!packageJson) throw new Error("Bootstrap package.json was not included.");
     outputs.set("package.json", {
         ...packageJson,
-        bytes: transformPackageJson(packageJson.bytes),
+        bytes: transformPackageJson(packageJson.bytes, recipe.npmOptionalDependencies ?? {}),
     });
 
     // Selaraskan identitas distro (version + distroName) di bootloader.conf.
