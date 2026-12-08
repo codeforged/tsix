@@ -14,6 +14,10 @@
  *   - kirim  { type:"SETALL", on }      → set semua port
  *   - terima { type:"SMARTBULB_STATE", ports[], switches[], manual }
  *
+ * Remote Saturnus memakai perintah yang sama lewat MQTNL2. Listener dibatasi
+ * ke `smqtnl0:45453` secara default dan hanya aktif bila join-code interface
+ * tersedia; command yang diterima: REGISTER, UNREGISTER, GET, PING, SET, SETALL.
+ *
  * Device (didaftarkan di kernel, lihat wiki/mcp23017-registration.md):
  *   relay  → /dev/mcp-bulb
  *   saklar → /dev/mcp-sw
@@ -30,6 +34,7 @@
  */
 
 import { UserLib } from "@tsix/UserLib";
+import { NetSocket, type NetPacket } from "@tsix/Application";
 
 // ── IOCTL MCP23017 (cocok dgn MCP23017Device.ts) ──
 const IOCTL_SET_PIN_MODE = 0x3001;
@@ -39,6 +44,7 @@ const MODE_OUTPUT = 0;
 const MODE_INPUT_PULLUP = 2;
 
 const CONFIG_PATH = "/etc/smartbulb/config.json";
+const MQTNL_LISTEN_PORT = 45453;
 const DEFAULT_CONFIG = {
   service: {
     identity: "jayalaras.service",
@@ -46,6 +52,10 @@ const DEFAULT_CONFIG = {
     switchDevices: ["/dev/mcp-sw"],
     pollMs: 300,
     wcAutoOffMinutes: 15,
+    mqtnl: {
+      enabled: true,
+      iface: "smqtnl0",
+    },
   },
 };
 
@@ -76,7 +86,14 @@ export default class SmartBulbService {
         config = {
           ...DEFAULT_CONFIG,
           ...parsed,
-          service: { ...DEFAULT_CONFIG.service, ...(parsed.service || {}) },
+          service: {
+            ...DEFAULT_CONFIG.service,
+            ...(parsed.service || {}),
+            mqtnl: {
+              ...DEFAULT_CONFIG.service.mqtnl,
+              ...(parsed.service?.mqtnl || {}),
+            },
+          },
         };
       }
     } catch (_) {
@@ -101,6 +118,7 @@ export default class SmartBulbService {
         : DEFAULT_CONFIG.service.wcAutoOffMinutes) *
       60 *
       1000;
+    const mqtnlConfig = serviceConfig.mqtnl;
 
     if (args.includes("--help") || args.includes("-h")) {
       await std.print("Usage: service [--hw]\nJayaLaras Smart Home Service.\n");
@@ -165,6 +183,11 @@ export default class SmartBulbService {
     const multiState: number[] = Array(16).fill(0);
     let manual = 0;
     const subscribers = new Set<number>();
+    const remoteSubscribers = new Map<
+      string,
+      { address: string; port: number; lastSeen: number }
+    >();
+    let remoteSocket: NetSocket | null = null;
     let pollInFlight = false;
 
     // ── Inisialisasi output relay: semua OUTPUT & OFF (HIGH = mati) ──
@@ -388,6 +411,7 @@ export default class SmartBulbService {
         switches: [...swStates],
         manual,
       };
+      void publishRemoteState(data);
       if (toPid !== undefined) {
         void shell.send(toPid, data).catch(() => {
           subscribers.delete(toPid);
@@ -398,6 +422,271 @@ export default class SmartBulbService {
             subscribers.delete(p);
           });
         }
+      }
+    }
+
+    // ── Remote MQTNL2 listener (limited to SmartBulb commands) ──
+    const REMOTE_SUBSCRIBER_TTL_MS = 90_000;
+    const MAX_REMOTE_SUBSCRIBERS = 16;
+
+    function remotePeerKey(pkt: NetPacket): string {
+      return `${pkt.src}:${pkt.port}`;
+    }
+
+    function pruneRemoteSubscribers() {
+      const now = Date.now();
+      for (const [key, peer] of remoteSubscribers) {
+        if (now - peer.lastSeen > REMOTE_SUBSCRIBER_TTL_MS) {
+          remoteSubscribers.delete(key);
+        }
+      }
+    }
+
+    async function publishRemoteState(data: object) {
+      const socket = remoteSocket;
+      if (!socket?.isOpen) return;
+      pruneRemoteSubscribers();
+      const payload = JSON.stringify(data);
+      for (const [key, peer] of remoteSubscribers) {
+        try {
+          const sent = await socket.sendTo(peer.address, peer.port, payload);
+          if (!sent) {
+            remoteSubscribers.delete(key);
+            await std.log(
+              `[service] MQTNL2 state tidak terkirim ke ${peer.address}:${peer.port}; subscriber dilepas`,
+            );
+          }
+        } catch (error: any) {
+          remoteSubscribers.delete(key);
+          await std.log(
+            `[service] MQTNL2 state gagal ke ${peer.address}:${peer.port}: ${error?.message || error}`,
+          );
+        }
+      }
+    }
+
+    async function replyRemote(
+      socket: NetSocket,
+      pkt: NetPacket,
+      value: object,
+    ) {
+      try {
+        const sent = await socket.replyJson(pkt, value);
+        if (!sent) {
+          await std.log(
+            `[service] MQTNL2 balasan tidak terkirim ke ${pkt.src}:${pkt.port}`,
+          );
+        }
+      } catch (error: any) {
+        await std.log(
+          `[service] MQTNL2 gagal membalas ${pkt.src}:${pkt.port}: ${error?.message || error}`,
+        );
+      }
+    }
+
+    async function handleRemoteMessage(
+      socket: NetSocket,
+      value: unknown,
+      pkt: NetPacket,
+    ) {
+      if (value === null || typeof value !== "object" || Array.isArray(value)) {
+        await replyRemote(socket, pkt, {
+          type: "ERROR",
+          message: "Expected a JSON object",
+        });
+        return;
+      }
+
+      const message = value as Record<string, unknown>;
+      const requestId =
+        typeof message.requestId === "string" && message.requestId.length <= 128
+          ? message.requestId
+          : undefined;
+      const type = message.type;
+      const subscriberKey = remotePeerKey(pkt);
+      const subscriber = remoteSubscribers.get(subscriberKey);
+      if (subscriber) subscriber.lastSeen = Date.now();
+      pruneRemoteSubscribers();
+
+      if (typeof type !== "string") {
+        await replyRemote(socket, pkt, {
+          type: "ERROR",
+          message: "Missing command type",
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "REGISTER") {
+        if (
+          !remoteSubscribers.has(subscriberKey) &&
+          remoteSubscribers.size >= MAX_REMOTE_SUBSCRIBERS
+        ) {
+          await replyRemote(socket, pkt, {
+            type: "ERROR",
+            message: "Subscriber capacity reached",
+            ...(requestId === undefined ? {} : { requestId }),
+          });
+          return;
+        }
+        remoteSubscribers.set(subscriberKey, {
+          address: pkt.src,
+          port: pkt.port,
+          lastSeen: Date.now(),
+        });
+        await replyRemote(socket, pkt, {
+          type: "SMARTBULB_STATE",
+          ports: [...portStates],
+          switches: [...swStates],
+          manual,
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "UNREGISTER") {
+        remoteSubscribers.delete(subscriberKey);
+        await replyRemote(socket, pkt, {
+          type: "UNREGISTERED",
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "GET") {
+        await replyRemote(socket, pkt, {
+          type: "SMARTBULB_STATE",
+          ports: [...portStates],
+          switches: [...swStates],
+          manual,
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "PING") {
+        await replyRemote(socket, pkt, {
+          type: "PONG",
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "SET") {
+        const port = message.port;
+        if (
+          typeof port !== "number" ||
+          !Number.isInteger(port) ||
+          port < 0 ||
+          port > 15 ||
+          typeof message.on !== "boolean"
+        ) {
+          await replyRemote(socket, pkt, {
+            type: "ERROR",
+            message: "SET requires port 0-15 and boolean on",
+            ...(requestId === undefined ? {} : { requestId }),
+          });
+          return;
+        }
+        setPortValue(port, message.on ? 1 : 0);
+        pushState();
+        await replyRemote(socket, pkt, {
+          type: "COMMAND_RESULT",
+          success: true,
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      if (type === "SETALL") {
+        if (typeof message.on !== "boolean") {
+          await replyRemote(socket, pkt, {
+            type: "ERROR",
+            message: "SETALL requires boolean on",
+            ...(requestId === undefined ? {} : { requestId }),
+          });
+          return;
+        }
+        const value = message.on ? 1 : 0;
+        for (let port = 0; port < 16; port++) setPortValue(port, value);
+        pushState();
+        await replyRemote(socket, pkt, {
+          type: "COMMAND_RESULT",
+          success: true,
+          ...(requestId === undefined ? {} : { requestId }),
+        });
+        return;
+      }
+
+      await replyRemote(socket, pkt, {
+        type: "ERROR",
+        message: "Unsupported command",
+        ...(requestId === undefined ? {} : { requestId }),
+      });
+    }
+
+    async function startMqtnlListener() {
+      if (mqtnlConfig.enabled === false) {
+        await std.log("[service] MQTNL2 listener nonaktif lewat konfigurasi");
+        return;
+      }
+      if (mqtnlConfig.enabled !== true) {
+        await std.log(
+          "[service] MQTNL2 listener tidak dimulai: service.mqtnl.enabled harus boolean",
+        );
+        return;
+      }
+
+      const iface =
+        typeof mqtnlConfig.iface === "string" ? mqtnlConfig.iface : "";
+      if (!/^[a-zA-Z0-9._-]{1,63}$/.test(iface)) {
+        await std.log(
+          "[service] MQTNL2 listener tidak dimulai: service.mqtnl.iface tidak valid",
+        );
+        return;
+      }
+
+      const codePath = `/etc/mqtnl2/${iface}.code`;
+      let networkCode: string | null;
+      try {
+        networkCode = await fs.readFile(codePath);
+      } catch (error: any) {
+        await std.log(
+          `[service] MQTNL2 listener tidak dimulai: gagal membaca ${codePath}: ${error?.message || error}`,
+        );
+        return;
+      }
+      if (!networkCode?.trim()) {
+        await std.log(
+          `[service] MQTNL2 listener nonaktif: join code belum tersedia di ${codePath}`,
+        );
+        return;
+      }
+
+      const socket = new NetSocket({
+        port: MQTNL_LISTEN_PORT,
+        iface,
+        protocol: "JSON",
+        autoCleanup: false,
+      });
+      socket.onJson = async (message, pkt) => {
+        await handleRemoteMessage(socket, message, pkt);
+      };
+      socket.onError = (error) => {
+        void std.log(`[service] MQTNL2 socket error: ${error.message}`);
+      };
+      remoteSocket = socket;
+      try {
+        await socket.open();
+        await std.log(
+          `[service] MQTNL2 listener siap di ${iface}:${socket.port} (SmartBulb commands only)`,
+        );
+      } catch (error: any) {
+        remoteSocket = null;
+        await socket.close("listener gagal dibuka");
+        await std.log(
+          `[service] MQTNL2 listener gagal dibuka di ${iface}:${MQTNL_LISTEN_PORT}: ${error?.message || error}`,
+        );
       }
     }
 
@@ -441,9 +730,16 @@ export default class SmartBulbService {
     const cleanup = async () => {
       if (shuttingDown) return;
       shuttingDown = true;
+      if (remoteSocket) {
+        await remoteSocket.close("service shutdown");
+        remoteSocket = null;
+      }
+      remoteSubscribers.clear();
       if (relayFd !== null) await fs.close(relayFd).catch(() => {});
       if (swFd !== null) await fs.close(swFd).catch(() => {});
     };
+
+    await startMqtnlListener();
 
     lib.onEvent("signal", async (sig: any) => {
       if (sig === "SIGTERM") {

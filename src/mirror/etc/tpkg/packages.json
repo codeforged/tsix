@@ -1838,7 +1838,7 @@
         },
         {
             "name": "smartbulb",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Smart bulb: kontrol GPIO, scheduler, service dan web gateway + konfigurasi /etc/smartbulb.",
             "author": "TSIX",
             "needReboot": false,

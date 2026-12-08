@@ -8,6 +8,10 @@
     "relayDevices": ["/dev/mcp-bulb"],
     "switchDevices": ["/dev/mcp-sw"],
     "pollMs": 300,
-    "wcAutoOffMinutes": 15
+    "wcAutoOffMinutes": 15,
+    "mqtnl": {
+      "enabled": true,
+      "iface": "smqtnl0"
+    }
   }
 }
