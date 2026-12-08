@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.5.2",
+            "version": "0.5.3",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -2192,7 +2192,7 @@
         },
         {
             "name": "bitshark",
-            "version": "1.0.0",
+            "version": "1.0.1",
             "description": "Graphical MQTNL packet inspector.",
             "author": "TSIX",
             "needReboot": false,
