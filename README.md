@@ -264,7 +264,7 @@ Recommended setup until these are resolved:
 
 - Put every node, ESP device (`TSIX_NETWORK_CODE`), and dashboard app on an MQTNL2 network: new installs always create or join one (older nodes can with `tsix-net`), and `tsix-net` manages it (`create`, `join`, `show`, `rotate`, `leave`).
 - Treat the network join code, and its QR code, like a password; rotate it if it leaks.
-- Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `/etc/sysconfig.conf` (inside TSIX, root-only).
+- Use your own MQTT broker with a username/password (and TLS where possible): set `username`, `password`, and `caFile` in the `[iface.*]` section of `/etc/sysconfig.conf` (inside TSIX, root-only). Add per-user topic ACLs if your broker supports them. This is an extra layer only: TSIX security must not depend on the broker being private, and a private broker does not remove any limitation listed above. **ESP devices cannot log in to a broker yet** (the firmware library connects without a username and password), so a broker that requires login will refuse them.
 - Give every node a unique hostname (the installer refuses common names such as `tsix`).
 - Remote daemons (`tsshd`, `scpd`) are disabled by default; enable only what you use. Start `netfsd` with `--key` and `--as <user>`.
 - Change the default `root` password (the installer requires it).

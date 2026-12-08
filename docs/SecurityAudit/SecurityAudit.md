@@ -1,7 +1,7 @@
 # TSIX Security Audit
 
 **Document type:** Public security posture summary
-**Date:** 2026-11-29
+**Date:** 2026-12-08
 **Status:** Current — hardening program in progress
 **Audience:** Users, prospective users, integrators, and contributors
 **Disclaimer:** TSIX is experimental software. This document describes process and status
@@ -166,14 +166,17 @@ and exported without naming an account is still served as root, with a warning. 
 per shared key, not per client identity.
 
 **Permissions are enforced in the kernel, not by convention.** Every file operation is
-checked against uid, gid, and mode at the syscall layer; an owner's rights do not silently
+checked against uid, gid, and mode at the syscall layer, including search permission on
+every parent directory; capturing network traffic is limited to root or members of the
+`netsniff` group, and decrypted capture to root; an owner's rights do not silently
 fall through to group or other, and deleting a file is decided by the directory it lives
 in. Every local message carries the kernel's own attestation of who sent it; the IoT
 stack's control channel accepts only root or members of its administrative group, not any
 local process that asks. Host capabilities are granted to applications by root-owned
 trusted path, never because of what they are named. *Limit:* the application sandbox is
 not yet a hard boundary between local users of the same node; only give TSIX accounts to
-people you trust.
+people you trust. The parent-directory and traffic-capture checks are covered by tests but
+have not yet been run on a real node.
 
 **Keys are generated locally, never shipped.** Each installation creates its own host
 keys, network secrets, and state with a cryptographically secure RNG; private material
@@ -325,7 +328,8 @@ default or a single setting:
 - Treat the network join code like a password: anyone who has it is a member of your
   network. Do not post it or its QR code, and rotate it if it leaks.
 - Prefer your own MQTT broker with authentication and TLS over a public or shared one, and
-  give each node a unique hostname.
+  give each node a unique hostname. This is an extra layer, not something TSIX security
+  relies on; ESP devices cannot yet log in to a broker that requires a password.
 - Change default credentials during installation.
 - Leave remote-access daemons off unless you actually need them, and start NetFS only with
   a key and an explicit account to serve as.
@@ -359,6 +363,7 @@ wrong; it is the set of habits that make a project worth trusting over time.
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-12-08 | 1.4 | Added two kernel permission checks to section 4 (parent-directory search permission, restricted traffic capture), not yet run on a real node. Clarified that a private broker is optional and that ESP devices cannot log in to one yet. |
 | 2026-11-29 | 1.3 | Brought up to date with the first protocol revision: MQTNL2 network layer, session replay protection, dashboard handshake v2, and secrets moved from the host into TSIX. Corrected the NetFS, sandbox, local IPC, and CI statements in section 4 and added their limits. Scope now names the parts of the firmware library that were reviewed, and the threat model includes dashboard clients. Release gates and user advice updated. |
 | 2026-11-29 | 1.2 | Added section 4, "Defense in depth: what TSIX does protect today" — implemented, user-verifiable behaviours with their limits; renumbered following sections. |
 | 2026-11-29 | 1.1 | Reframed as a public posture summary for users and prospective users: emphasis on process, verified progress, and release gates. Finding-level detail withheld. |
