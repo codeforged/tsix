@@ -175,8 +175,9 @@ stack's control channel accepts only root or members of its administrative group
 local process that asks. Host capabilities are granted to applications by root-owned
 trusted path, never because of what they are named. *Limit:* the application sandbox is
 not yet a hard boundary between local users of the same node; only give TSIX accounts to
-people you trust. The parent-directory and traffic-capture checks are covered by tests but
-have not yet been run on a real node.
+people you trust. The traffic-capture restriction has been checked on a real node. The
+parent-directory check is covered by tests, including a run against a copy of a real node
+image, but has not yet been exercised in interactive use.
 
 **Keys are generated locally, never shipped.** Each installation creates its own host
 keys, network secrets, and state with a cryptographically secure RNG; private material
@@ -363,7 +364,7 @@ wrong; it is the set of habits that make a project worth trusting over time.
 
 | Date | Version | Change |
 |---|---|---|
-| 2026-12-08 | 1.4 | Added two kernel permission checks to section 4 (parent-directory search permission, restricted traffic capture), not yet run on a real node. Clarified that a private broker is optional and that ESP devices cannot log in to one yet. |
+| 2026-12-08 | 1.4 | Added two kernel permission checks to section 4 (parent-directory search permission, restricted traffic capture); the capture restriction is checked on a real node, the directory check not yet in interactive use. Clarified that a private broker is optional and that ESP devices cannot log in to one yet. |
 | 2026-11-29 | 1.3 | Brought up to date with the first protocol revision: MQTNL2 network layer, session replay protection, dashboard handshake v2, and secrets moved from the host into TSIX. Corrected the NetFS, sandbox, local IPC, and CI statements in section 4 and added their limits. Scope now names the parts of the firmware library that were reviewed, and the threat model includes dashboard clients. Release gates and user advice updated. |
 | 2026-11-29 | 1.2 | Added section 4, "Defense in depth: what TSIX does protect today" — implemented, user-verifiable behaviours with their limits; renumbered following sections. |
 | 2026-11-29 | 1.1 | Reframed as a public posture summary for users and prospective users: emphasis on process, verified progress, and release gates. Finding-level detail withheld. |
