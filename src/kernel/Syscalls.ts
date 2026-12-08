@@ -453,12 +453,59 @@ export class SyscallDispatcher {
         return null;
     }
 
+    /**
+     * assertSearch(): wajib izin `x` di SETIAP folder induk `absolutePath` (SEC-37).
+     * Dulu hanya node tujuan yang diperiksa, sehingga folder 0700 tidak
+     * melindungi file di dalamnya. Komponen terakhir tidak diperiksa di sini.
+     */
+    private async assertSearch(pcb: any, absolutePath: string): Promise<void> {
+        if (pcb.uid === 0) return;
+        const parts = absolutePath.split("/").filter(Boolean);
+        for (let depth = 0; depth < parts.length; depth++) {
+            const dir = "/" + parts.slice(0, depth).join("/");
+            const { vfs, relativePath } = this.mountManager.resolve(dir);
+            const node = await vfs.stat(relativePath);
+            // Induk tidak ada / bukan folder: tidak ada yang bisa diakses di bawahnya.
+            if (!node || node.type !== "DIRECTORY") return;
+            if (!this.satpam.check(pcb, node, Permission.EXECUTE)) {
+                throw new Error(`Permission Denied: ${absolutePath}`);
+            }
+        }
+    }
+
+    /** syscallPath(): argumen path dari syscall berbasis path, atau null. */
+    private syscallPath(code: SyscallCode, args: any): string | null {
+        switch (code) {
+            case SyscallCode.LS:
+                return args || ".";
+            case SyscallCode.OPEN:
+            case SyscallCode.STAT:
+            case SyscallCode.CHDIR:
+            case SyscallCode.MKDIR:
+            case SyscallCode.CHMOD:
+            case SyscallCode.UNLINK:
+            case SyscallCode.RMDIR:
+            case SyscallCode.EXEC:
+            case SyscallCode.READ_CHUNK:
+            case SyscallCode.WRITE_CHUNK:
+            case SyscallCode.GET_SIZE: {
+                const path = typeof args === "string" ? args : args?.path;
+                return typeof path === "string" ? path : null;
+            }
+            default:
+                return null;
+        }
+    }
+
     public async dispatch(pid: number, code: SyscallCode, args: any): Promise<any> {
         const pcb = this.scheduler.getProcess(pid);
         if (!pcb) {
             this.logger.error(`PID [${pid}] not found!`);
             return null;
         }
+
+        const pathArg = this.syscallPath(code, args);
+        if (pathArg !== null) await this.assertSearch(pcb, PathResolver.resolve(pcb.cwd, pathArg));
 
         switch (code) {
             case SyscallCode.MKDIR: {
@@ -1167,6 +1214,7 @@ export class SyscallDispatcher {
                                 `EXEC: no interpreter found for '${shebang.interpreter}' (${absoluteExecPath})`,
                             );
                         }
+                        await this.assertSearch(pcb, interpreter.path);
                         if (!this.satpam.check(pcb, interpreter.node, Permission.EXECUTE)) {
                             throw new Error(`Permission Denied: Cannot execute ${interpreter.path}`);
                         }

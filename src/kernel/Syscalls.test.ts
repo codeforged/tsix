@@ -198,6 +198,62 @@ describe("SyscallDispatcher (A1)", () => {
     });
 
     // ============================================================
+    // SEC-37: izin search (x) di setiap folder induk
+    // ============================================================
+
+    describe("SEC-37 izin folder induk", () => {
+        const user = () =>
+            createTestProcess({ uid: 1000, gid: 1000, ruid: 1000, owner: "user", groups: [1000] });
+        const file = "/secret/sub/data.txt";
+        const cases: [string, SyscallCode, any][] = [
+            ["OPEN baca", SyscallCode.OPEN, file],
+            ["OPEN tulis", SyscallCode.OPEN, { path: file, flags: "w" }],
+            ["STAT", SyscallCode.STAT, file],
+            ["STAT file tidak ada", SyscallCode.STAT, "/secret/sub/tidak-ada"],
+            ["LS subfolder", SyscallCode.LS, "/secret/sub"],
+            ["CHDIR", SyscallCode.CHDIR, "/secret/sub"],
+            ["MKDIR", SyscallCode.MKDIR, "/secret/sub/baru"],
+            ["CHMOD", SyscallCode.CHMOD, { path: file, mode: 0o777 }],
+            ["UNLINK", SyscallCode.UNLINK, file],
+            ["RMDIR", SyscallCode.RMDIR, "/secret/sub"],
+            ["EXEC", SyscallCode.EXEC, { path: "/secret/sub/app.js", args: [] }],
+            ["READ_CHUNK", SyscallCode.READ_CHUNK, { path: file, offset: 0, length: 4 }],
+            ["WRITE_CHUNK", SyscallCode.WRITE_CHUNK, { path: file, chunk: "x", offset: 0 }],
+            ["GET_SIZE", SyscallCode.GET_SIZE, file],
+        ];
+
+        beforeEach(() => {
+            vfs.mkdir("/secret", 0, 0, 0o700);
+            vfs.mkdir("/secret/sub", 1000, 1000, 0o777);
+            // File dan subfolder sendiri longgar: hanya induknya yang tertutup.
+            vfs.touch(file, "rahasia", 1000, 1000, 0o666);
+            vfs.touch("/secret/sub/app.js", "", 1000, 1000, 0o755);
+        });
+
+        it.each(cases)("SEC-37 %s ditolak lewat folder tertutup", async (_name, code, args) => {
+            await expect(dispatcher.dispatch(user().pid, code, args)).rejects.toThrow("Permission Denied");
+        });
+
+        it("SEC-37 path relatif juga diperiksa", async () => {
+            const pcb = user();
+            pcb.cwd = "/secret/sub";
+            await expect(dispatcher.dispatch(pcb.pid, SyscallCode.OPEN, "data.txt")).rejects.toThrow(
+                "Permission Denied",
+            );
+        });
+
+        it("SEC-37 root tetap bisa", async () => {
+            const root = createTestProcess();
+            await expect(dispatcher.dispatch(root.pid, SyscallCode.OPEN, file)).resolves.toBeTypeOf("number");
+        });
+
+        it("SEC-37 folder x tanpa r boleh dilewati", async () => {
+            vfs.chmod("/secret", 0o711);
+            await expect(dispatcher.dispatch(user().pid, SyscallCode.OPEN, file)).resolves.toBeTypeOf("number");
+        });
+    });
+
+    // ============================================================
     // A1.01–A1.07: OPEN
     // ============================================================
 
