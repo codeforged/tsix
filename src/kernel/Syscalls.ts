@@ -167,6 +167,24 @@ export class SyscallDispatcher {
     }
 
     /**
+     * canSniff(): boleh memakai NET_SNIFFER_REGISTER? (SEC-34)
+     * Root, atau anggota grup `netsniff` (grup utama atau tambahan). Sniffer
+     * melihat metadata semua lalu lintas node, jadi bukan untuk user biasa.
+     * Grup tidak ada / tidak terbaca → hanya root.
+     */
+    private async canSniff(pcb: any): Promise<boolean> {
+        if (this.isRoot(pcb)) return true;
+        const content = (await this.rootFs.read("/etc/group")) as string | null;
+        const entry = String(content ?? "")
+            .split("\n")
+            .map((line) => line.trim().split(":"))
+            .find((fields) => fields[0] === "netsniff");
+        if (!entry || !/^\d+$/.test(entry[2] ?? "")) return false;
+        const gid = Number(entry[2]);
+        return pcb.gid === gid || !!pcb.groups?.includes(gid);
+    }
+
+    /**
      * canDelete(): boleh menghapus (UNLINK/RMDIR) `node` di `absolutePath`? (SEC-31)
      *
      *   - root, atau pemilik node itu → boleh (pemilik selalu bisa menghapus
@@ -2211,6 +2229,9 @@ export class SyscallDispatcher {
                     wantDecrypt = !!(args as any).decrypt;
                 } else {
                     iface = args == null ? "*" : String(args);
+                }
+                if (!(await this.canSniff(pcb))) {
+                    throw new Error("NET_SNIFFER_REGISTER: Permission denied (root or group netsniff)");
                 }
                 this.ensureSnifferWiring();
                 if (!this.netSniffers.has(iface)) this.netSniffers.set(iface, new Map());

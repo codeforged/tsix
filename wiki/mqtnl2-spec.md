@@ -309,7 +309,9 @@ sealed     = ChaCha20-Poly1305(authKey, nonce 0^12,
 Event `NET_SNIFF` mendapat field: `networkId`, `instanceId`, `counter`, `fmt`, `layer`
 (`wire` = ciphertext jaringan, `net` = setelah lapisan jaringan, `plain` = setelah sesi), dan
 event baru `NET_DROP` `{ reason: "aead" | "replay" | "foreign-network" | "malformed", src?, topic }`.
-Hak akses sniffer mengikuti SEC-34.
+Hak akses sniffer (SEC-34): `NET_SNIFFER_REGISTER` hanya untuk root atau anggota grup
+`netsniff` (`groupadd netsniff`, lalu `usermod -aG netsniff <user>`; berlaku setelah login ulang).
+Plaintext (`--decrypt`) tetap khusus root.
 
 ## 11. Batasan ukuran (ESP)
 

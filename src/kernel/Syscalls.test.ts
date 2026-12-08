@@ -158,6 +158,46 @@ describe("SyscallDispatcher (A1)", () => {
     }
 
     // ============================================================
+    // SEC-34: NET_SNIFFER_REGISTER hanya root / grup netsniff
+    // ============================================================
+
+    describe("SEC-34 NET_SNIFFER_REGISTER", () => {
+        const user = () =>
+            createTestProcess({ uid: 1000, gid: 100, ruid: 1000, owner: "user", groups: [100] });
+        const register = (pid: number) => dispatcher.dispatch(pid, SyscallCode.NET_SNIFFER_REGISTER, "*");
+
+        beforeEach(() => {
+            vfs.mkdir("/etc", 0, 0, 493);
+            vfs.touch("/etc/group", "root:x:0:root\nusers:x:100:\nnetsniff:x:991:\n", 0, 0, 420);
+        });
+
+        it("SEC-34.01 user biasa ditolak", async () => {
+            await expect(register(user().pid)).rejects.toThrow("Permission denied");
+        });
+
+        it("SEC-34.02 root diterima", async () => {
+            await expect(register(createTestProcess().pid)).resolves.toBe(true);
+        });
+
+        it("SEC-34.03 anggota netsniff (grup tambahan atau utama) diterima", async () => {
+            const extra = user();
+            extra.groups = [100, 991];
+            await expect(register(extra.pid)).resolves.toBe(true);
+
+            const primary = user();
+            primary.gid = 991;
+            await expect(register(primary.pid)).resolves.toBe(true);
+        });
+
+        it("SEC-34.04 tanpa grup netsniff di /etc/group, user biasa tetap ditolak", async () => {
+            vfs.unlink("/etc/group");
+            const pcb = user();
+            pcb.groups = [100, 991];
+            await expect(register(pcb.pid)).rejects.toThrow("Permission denied");
+        });
+    });
+
+    // ============================================================
     // A1.01–A1.07: OPEN
     // ============================================================
 

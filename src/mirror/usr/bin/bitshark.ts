@@ -834,7 +834,14 @@ export const main = Program(async (args: string[]) => {
     const iface = IFACES[selIface.selectedIndex] || "*";
     if (sniffing) {
       currentIface = iface;
-      await shell.netSnifferRegister(iface, decryptMode);
+      try {
+        await shell.netSnifferRegister(iface, decryptMode);
+      } catch (_) {
+        // SEC-34: kernel menolak user di luar root / grup netsniff.
+        sniffing = false;
+        status.caption = "⛔ ditolak: butuh root atau grup netsniff";
+        return;
+      }
       btnToggle.caption = "⏹ Stop";
       status.caption = `${decryptMode ? "🔓" : "🔒"} ${iface === "*" ? "Menangkap SEMUA interface..." : `Menangkap ${iface}...`
         } (${decryptMode ? "decrypt:ON" : "encrypted"})`;
