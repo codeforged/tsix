@@ -8,7 +8,7 @@
 
 ### Izin folder induk dan akses sniffer
 
-- **Versi:** kernel `0.4.0.20261208.1`; base-system `0.5.3`; bitshark `1.0.1`.
+- **Versi:** kernel `0.4.1.20261208.1`; base-system `0.5.3`; bitshark `1.0.1`.
 - **Perubahan:** syscall berbasis path kini mewajibkan izin `x` di setiap folder induk (root
   dikecualikan). `NET_SNIFFER_REGISTER` hanya untuk root atau grup `netsniff`.
 - **Perhatian:** akses di bawah folder tertutup sekarang menghasilkan `Permission Denied`.
