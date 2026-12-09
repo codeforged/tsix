@@ -176,7 +176,10 @@ export class Kernel {
                 this.rootFs.mkdir("/var", 0, 0, 0o755);
                 this.rootFs.mkdir("/var/log", 0, 0, 0o755);
                 this.rootFs.touch(logFile, logLine);
-            } catch (err) {}
+            } catch (err) {
+                // syslog sendiri tidak bisa dipakai di sini (rekursi); cukup ke logger host.
+                this.logger.warn(`syslog unavailable, dropped [${tag}]: ${(err as Error).message}`);
+            }
         }
     }
 

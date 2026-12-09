@@ -316,6 +316,17 @@ After installation, `src/bootloader.conf` points to the new database and the sys
 npm start
 ```
 
+### Docker
+
+No local Node toolchain needed (native modules are built inside the image). Requires Node ≥ 22.15 if you run without Docker.
+
+```bash
+cp .env.example .env                                # optional, e.g. TSIX_HTTP_PORT
+docker compose run --rm --service-ports tsix        # interactive console
+```
+
+On the first start the entrypoint creates `data/tsix.db` and the boot config with `--defaults` (root keeps the documented `root` / `root` default; remote root login stays refused until you run `passwd`). Both live in the `tsix-data` volume, so they survive container re-creation.
+
 ### Install Options
 
 ```bash

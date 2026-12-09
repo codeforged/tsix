@@ -438,7 +438,9 @@ export class JoystickDevice implements IDevice {
     if (this.device) {
       try {
         this.device.close();
-      } catch (_) { }
+      } catch (e: any) {
+        console.error(`[Joystick] close failed: ${e?.message}`);
+      }
     }
     this.device = null;
     this.connected = false;

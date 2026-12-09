@@ -77,7 +77,9 @@ export class MySQLDevice implements IDevice {
                 // Tutup koneksi lama milik PID ini (jika ada) sebelum buat baru
                 const old = this.connections.get(pid);
                 if (old) {
-                    try { await old.end(); } catch (_) {}
+                    try { await old.end(); } catch (e: any) {
+                        console.error(`[MySQLDevice] Closing old connection of PID ${pid} failed: ${e?.message}`);
+                    }
                 }
 
                 const conn = await mysql.createConnection({
@@ -109,7 +111,9 @@ export class MySQLDevice implements IDevice {
             const pid = arg?.pid ?? MySQLDevice.ANON_PID;
             const conn = this.connections.get(pid);
             if (!conn) return false;
-            try { await conn.end(); } catch (_) {}
+            try { await conn.end(); } catch (e: any) {
+                console.error(`[MySQLDevice] Disconnect of PID ${pid} failed: ${e?.message}`);
+            }
             this.connections.delete(pid);
             this.dbConfigs.delete(pid);
             return true;
@@ -122,7 +126,9 @@ export class MySQLDevice implements IDevice {
     public async release(pid: number): Promise<boolean> {
         const conn = this.connections.get(pid);
         if (!conn) return false;
-        try { await conn.end(); } catch (_) {}
+        try { await conn.end(); } catch (e: any) {
+            console.error(`[MySQLDevice] Release of PID ${pid} failed: ${e?.message}`);
+        }
         this.connections.delete(pid);
         this.dbConfigs.delete(pid);
         return true;

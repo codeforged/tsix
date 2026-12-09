@@ -42,6 +42,32 @@ jobs:
       - name: Run tests
         run: npm test
 
+  # Memblokir hanya temuan high/critical di dependensi runtime.
+  audit:
+    name: Dependency audit (npm audit)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: npm audit --omit=dev --audit-level=high
+
+  # Informasi saja (belum memblokir): `tsc --noEmit` masih punya error lama.
+  typecheck:
+    name: Typecheck (non-blocking)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: sudo apt-get update && sudo apt-get install -y libudev-dev libusb-1.0-0-dev
+      - run: npm ci
+      - run: npm run typecheck
+
   secrets:
     name: Secret scan (gitleaks)
     runs-on: ubuntu-latest

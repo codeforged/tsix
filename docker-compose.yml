@@ -1,0 +1,18 @@
+# Satu perintah untuk menjalankan TSIX:
+#   docker compose run --rm --service-ports tsix      # konsol interaktif
+#   docker compose up -d                               # latar belakang (tanpa konsol)
+# Database & konfigurasi boot tersimpan di volume `tsix-data`.
+services:
+  tsix:
+    build: .
+    image: tsix:local
+    stdin_open: true # konsol TTY TSIX butuh stdin
+    tty: true
+    ports:
+      - "${TSIX_HTTP_PORT:-8080}:8080" # DOME (GUI web)
+    volumes:
+      - tsix-data:/app/data
+    restart: unless-stopped
+
+volumes:
+  tsix-data:

@@ -9,7 +9,7 @@
  *   - Tampil di DataGrid (variable column width + sort asc/desc)
  *   - Tombol Refresh
  *
- * Jalankan:  gui-db-test-emr
+ * Jalankan:  gui-db-test-emr <host> <user> <password> [database]
  * (Pastikan DOME running)
  *
  * (c) 2026 TSIX Project
@@ -23,14 +23,15 @@ import { theme } from "@tsix/theme";
 
 export const appMode = "gui";
 
-const DB_CFG = {
-    host: "192.168.1.204",
-    user: "tsix_admin",
-    password: "thequickbrownfox",
-    database: "antigonon_iot",
-};
-
 export const main = Program(async (args: string[]) => {
+    // Kredensial dari argumen, bukan hardcode.
+    const [host, user, password, database = "antigonon_iot"] = args;
+    if (!host || !user || !password) {
+        await std.print("Usage: gui-db-test-emr <host> <user> <password> [database]\n");
+        return;
+    }
+    const DB_CFG = { host, user, password, database };
+
     await theme.loadCurrent();
     theme.watch();
 

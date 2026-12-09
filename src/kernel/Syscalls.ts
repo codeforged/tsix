@@ -102,7 +102,9 @@ export class SyscallDispatcher {
                 // (antisipasi kalo ada socket yang kelewat cleanup-nya)
                 try {
                     this.kernel.getPortManager().releasePortsByPid(pid);
-                } catch (_) {}
+                } catch (e) {
+                    this.logger.debug(`releasePortsByPid(${pid}) failed: ${(e as Error).message}`);
+                }
 
                 // --- GUI Cleanup ---
                 const guiRegistry = this.kernel.guiRegistry;

@@ -4,7 +4,8 @@
  * Menunjukkan akses database dari aplikasi TSIX via DbLib.
  * Ring 4 tidak peduli medium transport (syscall → /dev/mysql).
  *
- * Jalankan:  db-demo
+ * Jalankan:  db-demo <host> <user> <password> [database]
+ *            (default database: antigonon_iot; kredensial tidak disimpan di kode)
  *
  * (c) 2026 TSIX Project
  */
@@ -12,17 +13,18 @@
 import { Program, std, db } from "@tsix/Application";
 
 export const main = Program(async (args: string[]) => {
+    const [host, user, password, database = "antigonon_iot"] = args;
+    if (!host || !user || !password) {
+        await std.print("Usage: db-demo <host> <user> <password> [database]\n");
+        return;
+    }
+
     await std.print("═══════════════════════════════════\n");
-    await std.print("  DbLib Demo — antigonon_iot\n");
+    await std.print(`  DbLib Demo — ${database}\n`);
     await std.print("═══════════════════════════════════\n");
 
-    // Konfigurasi koneksi
-    const cfg = {
-        host: "192.168.1.204",
-        user: "tsix_admin",
-        password: "thequickbrownfox",
-        database: "antigonon_iot",
-    };
+    // Konfigurasi koneksi (dari argumen, bukan hardcode)
+    const cfg = { host, user, password, database };
 
     // 1️⃣ Connect
     await std.print("▶ Connect...\n");
