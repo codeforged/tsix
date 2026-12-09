@@ -32,6 +32,10 @@ jobs:
       - name: Install dependencies
         run: npm ci
 
+      # src/bootloader.conf is gitignored (per-host) but many tests load Config.
+      - name: Write default bootloader.conf
+        run: node -r esbuild-register -r tsconfig-paths/register scripts/ci-bootstrap-config.ts
+
       # Includes the regression tests for every security fix; a PR that
       # weakens one of them turns this job red.
       - name: Run tests
