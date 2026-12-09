@@ -286,7 +286,7 @@ Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY
 A fresh TSIX image is built with the `tsix:install` script (deliberately not named `install`, which npm would run automatically on every `npm install`). It creates a brand new database (`.db`) from the bundled root filesystem (`src/mirror` + `src/common`), asks for a few configuration values interactively, and writes them into two key-value files: `src/bootloader.conf` on the host (only what is needed before the root filesystem is mounted: database, root type, logging) and `/etc/sysconfig.conf` inside the TSIX filesystem (hostname, network interfaces, broker credentials, tunnels; root:root 0600). An old `src/sysconfig.conf` is split into these two automatically and renamed to `src/sysconfig.conf.migrated` without its secrets.
 
 ```bash
-git clone https://github.com/yourusername/tsix.git
+git clone https://github.com/codeforged/tsix.git
 cd tsix
 npm install
 npm run tsix:install
