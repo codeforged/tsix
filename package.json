@@ -3,6 +3,9 @@
     "version": "1.0.0",
     "description": "Membangun IoT dari FW, listener, data distribution + analytic sampai ke dashboard dengan mudah",
     "license": "MIT",
+    "engines": {
+        "node": ">=22.15"
+    },
     "scripts": {
         "start": "node --enable-source-maps -r esbuild-register -r tsconfig-paths/register src/main.ts",
         "vfs:pull": "node -r esbuild-register -r tsconfig-paths/register scripts/vfs-pull.ts",
