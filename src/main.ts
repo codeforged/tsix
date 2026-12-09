@@ -1,3 +1,4 @@
+import "./common/RequireNode"; // HARUS pertama: tolak Node < 22.15 sebelum kernel dimuat
 import { Kernel } from "./kernel/Kernel";
 import { Config } from "./common/Config";
 

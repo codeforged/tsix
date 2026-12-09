@@ -278,7 +278,7 @@ Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js **22.15 or newer** (required, not just recommended: the sandbox blocks `import()` of host modules through `Module.registerHooks`, which older versions lack, so TSIX refuses to start on them)
 - npm
 
 ### Fresh Install

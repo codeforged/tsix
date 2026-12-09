@@ -200,7 +200,7 @@ sequenceDiagram
 
 ### Prerequisites
 
-- Node.js 18+
+- Node.js 22.15 or newer (required: TSIX refuses to start on older versions because the sandbox cannot block `import()` there)
 - npm
 
 ### Quick Start

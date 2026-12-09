@@ -423,7 +423,10 @@ const restrictHostAPI = (hostModules: string[] = []) => {
                 },
             });
         } else {
-            console.warn("[Sandbox] Node.js < 22.15: import() of host modules is NOT blocked. Please upgrade Node.js.");
+            // Fail closed: tanpa hook ini import() bisa memuat modul host.
+            throw new Error(
+                "Security Violation: sandbox needs Node.js >= 22.15 (Module.registerHooks) to block import() of host modules.",
+            );
         }
     }
 
