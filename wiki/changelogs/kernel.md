@@ -8,7 +8,7 @@
 
 ### Firewall paket masuk dan klien tssh untuk Node
 
-- **Versi:** kernel `0.5.0.20261211.1`; base-system `0.5.4`.
+- **Versi:** kernel `0.4.2.20261211.1`; base-system `0.5.4`.
 - **Perubahan:** driver MQTNL menyaring paket masuk menurut `/etc/firewall.conf` (alamat pengirim
   dan port tujuan; MQTNL 1.x, MQTNL2, dan tunnel). Balasan koneksi keluar tetap lolos. Tool baru
   `sudo fw`, `fw check`, `fw reload`. `scripts/tssh.ts` (`npm run tssh`) me-remote `tsshd` tanpa
