@@ -4,6 +4,19 @@
 
 ---
 
+## 2026-12-11
+
+### Firewall paket masuk dan klien tssh untuk Node
+
+- **Versi:** kernel `0.5.0.20261211.1`; base-system `0.5.4`.
+- **Perubahan:** driver MQTNL menyaring paket masuk menurut `/etc/firewall.conf` (alamat pengirim
+  dan port tujuan; MQTNL 1.x, MQTNL2, dan tunnel). Balasan koneksi keluar tetap lolos. Tool baru
+  `sudo fw`, `fw check`, `fw reload`. `scripts/tssh.ts` (`npm run tssh`) me-remote `tsshd` tanpa
+  menjalankan TSIX.
+- **Perhatian:** tanpa `/etc/firewall.conf` tidak ada paket yang dibuang. Kernel perlu di-restart
+  sekali setelah upgrade; perubahan aturan berikutnya cukup `fw reload`.
+- **Oleh:** Claude · **Laporan:** andriansah
+
 ## 2026-12-08
 
 ### Izin folder induk dan akses sniffer

@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.5.3",
+            "version": "0.5.4",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -107,6 +107,11 @@
                     "src": "/bin/whoami.ts",
                     "dst": "/bin/whoami.ts",
                     "hostDst": "src/mirror/bin/whoami.ts"
+                },
+                {
+                    "src": "/etc/firewall.conf.example",
+                    "dst": "/etc/firewall.conf.example",
+                    "hostDst": "src/mirror/etc/firewall.conf.example"
                 },
                 {
                     "src": "/etc/fstab.md",
@@ -214,6 +219,16 @@
                     "hostDst": "src/common/netfs/NetFSServer.ts"
                 },
                 {
+                    "src": "/lib/common/NodeFirewall.ts",
+                    "dst": "/lib/common/NodeFirewall.ts",
+                    "hostDst": "src/common/NodeFirewall.ts"
+                },
+                {
+                    "src": "/lib/common/NodeVersion.ts",
+                    "dst": "/lib/common/NodeVersion.ts",
+                    "hostDst": "src/common/NodeVersion.ts"
+                },
+                {
                     "src": "/lib/common/PacketFlags.ts",
                     "dst": "/lib/common/PacketFlags.ts",
                     "hostDst": "src/common/PacketFlags.ts"
@@ -257,6 +272,11 @@
                     "src": "/lib/common/QrCode.ts",
                     "dst": "/lib/common/QrCode.ts",
                     "hostDst": "src/common/QrCode.ts"
+                },
+                {
+                    "src": "/lib/common/RequireNode.ts",
+                    "dst": "/lib/common/RequireNode.ts",
+                    "hostDst": "src/common/RequireNode.ts"
                 },
                 {
                     "src": "/lib/common/SecurityAgent.ts",
@@ -402,6 +422,11 @@
                     "src": "/sbin/apply-update.ts",
                     "dst": "/sbin/apply-update.ts",
                     "hostDst": "src/mirror/sbin/apply-update.ts"
+                },
+                {
+                    "src": "/sbin/fw.ts",
+                    "dst": "/sbin/fw.ts",
+                    "hostDst": "src/mirror/sbin/fw.ts"
                 },
                 {
                     "src": "/sbin/reboot.ts",
