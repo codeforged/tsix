@@ -63,7 +63,7 @@ function runArgs(cfg, name) {
 
 const execArgs = (name) => ["exec", "-i", name, "socat", "-", "TCP:127.0.0.1:8080"];
 
-const PAGE = (body) => `<!doctype html><meta charset="utf-8"><meta name="viewport" content="width=device-width">
+const PAGE = (body) => `<!doctype html><html lang="en"><meta charset="utf-8"><meta name="viewport" content="width=device-width">
 <title>TSIX Playground</title>
 <style>body{font:16px system-ui;background:#1a1a2e;color:#e0e0e0;display:grid;place-items:center;min-height:90vh;text-align:center}
 button{font:inherit;padding:.7em 2em;border:0;border-radius:6px;background:#4caf50;color:#fff;cursor:pointer}code{color:#8fd694}</style>
@@ -116,7 +116,7 @@ function createGateway(cfg) {
         const ip = clientIp(req);
         for (const [token, s] of sessions) if (s.ip === ip) await destroy(token);
         if (sessions.size >= cfg.maxSessions) {
-            return reply(res, 503, "<h2>Playground penuh</h2><p>Coba lagi beberapa menit lagi.</p>");
+            return reply(res, 503, "<h2>The playground is full</h2><p>Please try again in a few minutes.</p>");
         }
         const token = crypto.randomBytes(24).toString("hex");
         const s = { name: `${LABEL}-${crypto.randomBytes(6).toString("hex")}`, ip, born: Date.now(), lastUsed: Date.now(), ready: false, sockets: new Set() };
@@ -136,7 +136,7 @@ function createGateway(cfg) {
         } catch (e) {
             console.error(`[gateway] start failed: ${e.message}`);
             await destroy(token);
-            return reply(res, 500, "<h2>Gagal memulai sesi</h2><p>Coba lagi nanti.</p>");
+            return reply(res, 500, "<h2>Could not start a session</h2><p>Please try again later.</p>");
         }
         s.ready = true;
         s.born = s.lastUsed = Date.now();
@@ -176,17 +176,17 @@ function createGateway(cfg) {
         const path = (req.url || "/").split("?")[0];
         const found = sessionOf(req);
         if (req.method === "POST") {
-            if (!sameOrigin(req)) return reply(res, 403, "<p>Origin ditolak.</p>");
+            if (!sameOrigin(req)) return reply(res, 403, "<p>Origin not allowed.</p>");
             if (path === "/start") return void start(req, res);
-            if (path === "/end" && found) return void destroy(found.token).then(() => reply(res, 200, '<p>Sesi diakhiri.</p><p><a href="/">Mulai lagi</a></p>'));
-            return reply(res, 404, "<p>Tidak ada.</p>");
+            if (path === "/end" && found) return void destroy(found.token).then(() => reply(res, 200, '<p>Session ended.</p><p><a href="/">Start again</a></p>'));
+            return reply(res, 404, "<p>Not found.</p>");
         }
-        if (req.method !== "GET") return reply(res, 405, "<p>Tidak didukung.</p>");
+        if (req.method !== "GET") return reply(res, 405, "<p>Not supported.</p>");
         if (!found) {
             return reply(res, 200, `<h1>TSIX Playground</h1>
-<p>Desktop TSIX pribadi, sekali pakai, aktif ${cfg.ttlMs / 60000} menit.</p>
+<p>Your own disposable TSIX desktop, available for ${cfg.ttlMs / 60000} minutes.</p>
 <p>Login: <code>guest</code> / <code>guest</code></p>
-<form method="post" action="/start"><button>Mulai</button></form>`);
+<form method="post" action="/start"><button>Start</button></form>`);
         }
         found.s.lastUsed = Date.now();
         forward(req, req.socket, null, found.s);

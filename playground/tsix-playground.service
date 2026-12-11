@@ -11,7 +11,7 @@ Group=docker
 WorkingDirectory=/opt/tsix/playground
 Environment=PLAY_ORIGIN=https://play.iot-hub.site
 Environment=PLAY_MAX_SESSIONS=3
-ExecStart=/usr/bin/node gateway.js
+ExecStart=/usr/bin/env node gateway.js
 Restart=on-failure
 NoNewPrivileges=true
 ProtectSystem=strict
