@@ -31,7 +31,7 @@
         "@types/uuid": "^10.0.0",
         "@types/ws": "^8.18.1",
         "bcryptjs": "^3.0.3",
-        "better-sqlite3": "^12.6.2",
+        "better-sqlite3": "^13.2.0",
         "esbuild": "^0.27.2",
         "esbuild-register": "^3.6.0",
         "marked": "^18.0.11",
