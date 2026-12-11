@@ -123,3 +123,6 @@ src/mirror/etc/mqtnl2/
 
 # Klon repo lantana-dashboard (punya git sendiri)
 /flutter/
+
+# Join code MQTNL2 untuk scripts/tssh.ts (rahasia)
+scripts/kode.txt
