@@ -1,0 +1,22 @@
+# /etc/systemd/system/tsix-playground.service
+[Unit]
+Description=TSIX playground gateway
+After=docker.service
+Requires=docker.service
+
+[Service]
+# User khusus tanpa shell. Anggota grup docker = setara root: jangan dipakai untuk hal lain.
+User=tsixplay
+Group=docker
+WorkingDirectory=/opt/tsix/playground
+Environment=PLAY_ORIGIN=https://play.iot-hub.site
+Environment=PLAY_MAX_SESSIONS=3
+ExecStart=/usr/bin/node gateway.js
+Restart=on-failure
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+
+[Install]
+WantedBy=multi-user.target

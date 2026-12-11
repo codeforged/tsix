@@ -1,0 +1,10 @@
+#!/bin/tsh
+# /etc/rc.local — playground publik: hanya GUI dan Lantana, tanpa layanan remote.
+
+/opt/lantana/lantana.js
+
+# Marker basi harus dihapus sebelum DOME start (lihat rc.local standar).
+rm -f /var/run/dome.ready
+/opt/dome/dome.js
+waitfile /var/run/dome.ready 20000
+/opt/asteracea/asteracea.js

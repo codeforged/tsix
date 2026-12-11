@@ -1,0 +1,47 @@
+{
+    "schemaVersion": 1,
+    "distro": {
+        "id": "playground",
+        "name": "TSIX Playground",
+        "version": "0.1.0",
+        "status": "draft",
+        "description": "Distro ramping untuk playground publik sekali pakai: TDE, aplikasi demo, dan Lantana.",
+        "purpose": [
+            "Dipakai image container playground/ yang dibuat per pengunjung, tanpa jaringan.",
+            "Memperlihatkan desktop TSIX dan Lantana tanpa menyentuh node sungguhan."
+        ],
+        "features": [
+            "Tanpa tssh/tsshd, scp, netfs, OTA, vpns, dan paket jaringan lain.",
+            "DOME dan Asteracea dijalankan otomatis saat boot."
+        ]
+    },
+    "outputDirectory": "distro/playground",
+    "installedPackages": [
+        "base-system",
+        "coreutils",
+        "procutils",
+        "filesystem-tools",
+        "dome",
+        "emerald",
+        "asteracea",
+        "cashew",
+        "pistachio",
+        "pistachio-demos",
+        "lantana",
+        "esp32-lantana-emu",
+        "eucalyptus",
+        "file-cruiser",
+        "image-viewer",
+        "pixelterm",
+        "taskmgr",
+        "set-theme"
+    ],
+    "repositoryPackages": [],
+    "rootfsOverrides": {
+        "/etc/rc.local": "scripts/twrapper/playground/rc.local"
+    },
+    "installDefaults": {
+        "broker": "mqtt://127.0.0.1:1",
+        "port": 1
+    }
+}
