@@ -4,6 +4,8 @@ import * as os from "os";
 import * as path from "path";
 import { BKFS } from "../../src/vfs/BKFS";
 import { bootloaderForDistro } from "../lib/distro-sysconfig";
+import { createDefaultSysConfig, formatSysConfigIni } from "../../src/common/SysConfigIni";
+import { Config } from "../../src/common/Config";
 import { INSTALL_DEFAULTS_FILE, InstallDefaults, formatInstallDefaults, validateInstallDefaults } from "../lib/install-defaults";
 import { populateRootfs } from "../lib/rootfs-image";
 
@@ -564,11 +566,14 @@ function buildPlan(recipePath: string, options: BuildOptions = { noMirror: false
     }
 
     for (const source of INSTALLER_FILES) addSource(outputs, source);
-    // Konfigurasi BOOT saja (SEC-35): dari bootloader.conf builder, atau dari
-    // sysconfig.conf lama bila builder belum dimigrasi. Isinya disaring di
-    // transformSysconfig() (bootloaderForDistro); jaringan/rahasia tidak ikut.
-    const bootSource = fs.existsSync(path.join(ROOT, "src/bootloader.conf")) ? "src/bootloader.conf" : "src/sysconfig.conf";
-    addSource(outputs, bootSource, "src/bootloader.conf");
+    // Konfigurasi BOOT saja (SEC-35), dari default TSIX — bukan dari berkas mesin
+    // builder: build jalan di clone bersih, dan setelan lokal (mis. log DEBUG)
+    // tidak ikut ke distro. Jaringan ditulis installer ke /etc/sysconfig.conf (VFS).
+    outputs.set("src/bootloader.conf", {
+        bytes: Buffer.from(formatSysConfigIni(createDefaultSysConfig(), Config.bootHeader(), "boot"), "utf8"),
+        mode: 0o644,
+        sourcePath: "generated",
+    });
     if (Object.keys(recipe.installDefaults ?? {}).length > 0) {
         outputs.set(`src/${INSTALL_DEFAULTS_FILE}`, {
             bytes: Buffer.from(formatInstallDefaults(recipe.installDefaults!), "utf8"),
