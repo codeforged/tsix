@@ -4,7 +4,7 @@
   <img src="https://img.shields.io/badge/License-MIT-yellow.svg" alt="MIT License">
   <img src="https://img.shields.io/badge/Powered%20by-Node.js-green" alt="Node.js">
   <img src="https://img.shields.io/badge/Kernel-Dinawari-blue" alt="Kernel Dinawari">
-  <img src="https://img.shields.io/badge/Tests-2692/2693-brightgreen" alt="2692/2693 tests">
+  <img src="https://img.shields.io/badge/Tests-2788/2791-brightgreen" alt="2788/2791 tests">
 </p>
 
 **TSIX** is an **operating system simulator** built entirely in TypeScript on top of Node.js/V8 — complete with a custom kernel, syscall dispatcher, logical Unix-style permission layer (UID/GID, rwx), POSIX-like filesystem, signal handling, and device abstraction (HAL). It is **not a VM that emulates a CPU**; it simulates OS concepts — tasks/processes, permissions, filesystems, signals — directly within the Node.js runtime as an educational and experimental project, and follows **Unix fidelity** as its design north star (see [Philosophy](#philosophy)).
@@ -78,7 +78,7 @@ This project started in 2021 as a way to remotely manage home automation — lig
 
 | Feature                | Detail                                                                                                     |
 | ---------------------- | ---------------------------------------------------------------------------------------------------------- |
-| **Syscall Dispatcher** | 60+ POSIX-inspired syscalls (OPEN, READ, WRITE, EXEC, WAITPID, SIGNAL, CHMOD...)                           |
+| **Syscall Dispatcher** | 66 POSIX-inspired syscalls (OPEN, READ, WRITE, EXEC, WAITPID, SIGNAL, CHMOD, PTY_ALLOC, MMAP...)           |
 | **Scheduler**          | Process manager: PCB states, wait queue, signals (SIGKILL, SIGTERM, SIGINT, SIGSTOP...) — each process runs in its own Worker Thread |
 | **Permission Manager** | UID/GID, rwx bits with Unix class semantics (owner → group → other, no fall-through), root bypass, SetUID & Saved UID (suid) support; deletion is decided by the parent directory and its sticky bit |
 | **Mount Manager**      | Multi-VFS overlay, bind mount, union mount, nested mount points; `nosuid` by default for `netfs` and `host` mounts |
@@ -106,7 +106,7 @@ This project started in 2021 as a way to remotely manage home automation — lig
 | **OTA Updates**    | Over-the-air firmware update via MQTNL protocol; downloads open only with a short-lived activation key |
 | **SCP**            | Secure file transfer with encryption + password authentication; the server host key is checked against `~/.ssh/known_hosts` before any password is sent |
 | **NetFS**          | Network filesystem over MQTNL: `netfsd` requires `--key` and drops privileges (`--as <user>`) before serving; mounted `nosuid` on the client |
-| **TSSH**           | Encrypted remote terminal to a TSIX node from anywhere — internet + MQTT broker only, **no public IP / VPS required**. SSH-like RSA-2048 handshake → ChaCha20-Poly1305 session (successor of AirTerm) |
+| **TSSH**           | Encrypted remote terminal to a TSIX node from anywhere — internet + MQTT broker only, **no public IP / VPS required**. SSH-like RSA-2048 handshake → ChaCha20-Poly1305 session (successor of AirTerm). Also reachable from Android with [Vinca](#vinca--tssh-terminal-for-android) |
 
 ### Remote Terminal — TSSH (no VPS, no public IP)
 
@@ -172,6 +172,33 @@ tssh <hostname>      # e.g. tssh wintsix — you log in with a user account on t
 > **Why this matters:** you can administer a TSIX node — or an ESP32 IoT device
 > behind NAT — from anywhere, using only a free public MQTT broker. No VPS to
 > rent, no firewall hole to open.
+
+### Vinca — TSSH terminal for Android
+
+**Vinca** is a Flutter app that turns an Android phone into a TSSH client (a
+"dumb terminal"): it joins the node's MQTNL2 network over the MQTT broker and
+talks to the existing `tsshd`. Login and the shell run entirely on the server,
+so you get the same `/bin/login` prompt as on a console.
+
+<p align="center">
+  <img src="./wiki/vinca-sc.png" alt="Vinca — TSSH login from Android" width="320">
+  <br>
+  <em>Vinca on Android — logged in to a TSIX node over TSSH.</em>
+</p>
+
+| Feature              | Detail                                                                                              |
+| -------------------- | --------------------------------------------------------------------------------------------------- |
+| **Server list**      | Save several nodes; a new entry copies broker and join code from the first one                       |
+| **MQTNL2 join**      | Scan the network join code as a QR code (`sudo tsix-net show --qr`) or paste it                      |
+| **Host key check**   | On first connect the app shows the full SHA-256 of the server key (compare with `~/.ssh/known_hosts`); a changed key is refused |
+| **Terminal**         | xterm-based; pinch to change the font size, long-press to select and copy, extra key row (ESC, TAB, CTRL, ^C, arrows, PASTE) |
+| **Background session** | A foreground service ("Terminal session active") keeps the connection open while the app is in the background |
+
+On the TSIX side, the node must be on the same MQTNL2 network and run
+`sudo /opt/tssh/tsshd` (port 24 by default). Not supported yet: broker
+username/password, and retransmitting lost terminal packets (MQTT QoS 0, the
+same as `tssh`). Vinca lives in its own repository (Flutter ≥ 3.47;
+`flutter build apk`).
 
 ### IoT Stack — Lantana (bundled, optional)
 
@@ -252,7 +279,7 @@ tpkg -v                          # client version, installed base, image variant
 
 TSIX is under active security hardening and is **not yet safe for production** or for anything where a breach would cause harm (door locks, safety equipment, private data). Known limitations of the current version:
 
-- **Interfaces without MQTNL2 are open to the broker.** On an interface that has not joined an MQTNL2 network (and on tunnels, which still use the old format), anyone on the same MQTT broker can see MQTNL traffic and send packets with a forged source address; traffic that applications do not encrypt themselves (ping, plain JSON messages, OTA firmware transfers) is readable and can be tampered with.
+- **Interfaces without MQTNL2 are open to the broker.** On an interface that has not joined an MQTNL2 network (tunnel interfaces included: they use the node's network code unless they have their own, and stay off without one), anyone on the same MQTT broker can see MQTNL traffic and send packets with a forged source address; traffic that applications do not encrypt themselves (ping, plain JSON messages, OTA firmware transfers) is readable and can be tampered with.
 - **MQTNL2 keeps outsiders out, not members.** Every node, device, and app holding the network join code is a member, and a member can still claim another member's address. Cryptographic node identity is planned.
 - **OTA firmware is not signed yet.** On MQTNL2 only members of your network can reach a device's OTA path; still, only run OTA updates on a network you control. OTA over MQTNL2 and ESP32 support are not fully tested yet.
 - **Dashboard PINs are short.** Dashboard handshake v2 pins the server key and limits guesses per dashboard, but the dashboard app has not had its own security review yet.
@@ -278,7 +305,7 @@ Found a vulnerability? Please report it privately — see [SECURITY.md](SECURITY
 
 ### Prerequisites
 
-- Node.js **22.15 or newer** (required, not just recommended: the sandbox blocks `import()` of host modules through `Module.registerHooks`, which older versions lack, so TSIX refuses to start on them)
+- Node.js **22.15 or newer** (required, not just recommended: the sandbox blocks `import()` of host modules through `Module.registerHooks`, which older versions lack, so TSIX refuses to start on them; CI tests Node 22 and 24)
 - npm
 
 ### Fresh Install
@@ -480,7 +507,7 @@ tsix/
 ├── src/
 │   ├── common/        — Shared types (SyscallCode, GUITypes, IPCTypes)
 │   ├── kernel/        — Kernel Core (Ring 1)
-│   │   ├── Syscalls.ts        — 60+ syscall dispatcher
+│   │   ├── Syscalls.ts        — dispatcher for 66 syscalls (codes in common/SyscallCode.ts)
 │   │   ├── Scheduler.ts       — Process manager (create, kill, waitpid)
 │   │   ├── PermissionManager.ts — Unix rwx permission check
 │   │   ├── MountManager.ts    — Multi-VFS overlay
@@ -510,16 +537,16 @@ tsix/
 
 | Component                                                | Status      | Tests         |
 | -------------------------------------------------------- | ----------- | ------------- |
-| Kernel (syscalls, scheduler, perms, mount, devices, TTY, MQTNL2 driver) | Working | 624/624 |
+| Kernel (syscalls, scheduler, perms, mount, devices, TTY, PTY, MQTNL2 driver) | Working | 656/656 |
 | VFS (BKFS, HostVFS, RamFS)                               | Working     | 202/202       |
-| Common utilities & protocols (MQTNL, MQTNL2, security, config, QR) | Working | 361/362 |
-| Userland loader (WorkerEntry, module resolver)           | Working     | 11/11         |
-| Libraries (Emerald, Pistachio, DOME, Lantana, NetFS, OTA, tsix-net, …) | Working | 1355/1355 |
-| System tools (tpkg, tssh, login, sudo, ls) & other userland | Working  | 99/99         |
-| Build & install scripts                                  | Working     | 40/40         |
-| **TOTAL** (142 test files)                               | **Working** | **2692/2693** |
+| Common utilities & protocols (MQTNL, MQTNL2, security, config, QR) | Working | 369/370 |
+| Userland loader (WorkerEntry, module resolver, sandbox)  | Working     | 16/16         |
+| Libraries, daemons & apps (`/lib`, `/sbin`, `/opt`, `/usr`: Emerald, Pistachio, DOME, Lantana, NetFS, OTA, tsix-net, tpkg, tssh, …) | Working | 1476/1476 |
+| Core commands (`/bin`: login, sudo, tsh, ls)             | Working     | 27/27         |
+| Build & install scripts                                  | Working     | 42/44         |
+| **TOTAL** (153 test files)                               | **Working** | **2788/2791** |
 
-> [!NOTE] Run the suite with `npm test`. One test (in Common utilities) is intentionally skipped. Counts as of 2026-11-29.
+> [!NOTE] Run the suite with `npm test`. Three tests are intentionally skipped (one in Common utilities, two in the build scripts). Counts as of 2026-12-11, kernel 0.4.1.
 
 ---
 
@@ -530,7 +557,7 @@ tsix/
 | **IoT Gateway**   | Lantana IoT stack (ESP32/ESP8266), MQTNL protocol, OTA updates, Serial devices |
 | **Cloud Desktop** | DOME display server, Asteracea WM, PixelTerm, File Cruiser         |
 | **Edge Platform** | TPKG package manager, crond scheduler, process isolation           |
-| **Secure Tunnel** | TSSH (remote terminal), SCP (file transfer) with E2E encryption |
+| **Secure Tunnel** | TSSH (remote terminal, also from Android via Vinca), SCP (file transfer) with E2E encryption |
 | **Dashboard**     | Lantana dashboards (incl. portable dashboards opened with a dashboard code + PIN, Flutter app) with real-time charts via DOME |
 | **Sandbox**       | Isolated script execution in Worker Threads                        |
 
