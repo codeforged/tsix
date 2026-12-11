@@ -1,0 +1,15 @@
+# Firewall paket MASUK ke node ini (MQTNL).
+# Pakai: sudo cp /etc/firewall.conf.example /etc/firewall.conf
+#        sudo chmod 600 /etc/firewall.conf
+#        sudo fw check <alamat> <port>   lalu   sudo fw reload
+# Berkas /etc/firewall.conf tidak ada = firewall mati.
+#
+# Balasan atas koneksi yang dimulai node ini selalu boleh masuk, kecuali kena
+# deny-address / deny-port. Port 65535 = ping, 65534 = broadcast ping.
+# Alamat sumber bisa dipalsukan oleh sesama anggota jaringan.
+
+[input]
+# deny-address  = "tsix-y", "tsix-d"
+# allow-address = "tsix-z"
+# deny-port     = 22
+# allow-port    = 24, 65534, 65535

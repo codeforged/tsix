@@ -405,6 +405,7 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
     }
 
     // 3. Default route → tunnel.
+    this.noteOutbound(dst, srcPort);
     const proto = protoNameToCode(this.portProtocols.get(srcPort));
     const portSecurity = this.getPortSecurityAgent(srcPort);
     let payload = toPayloadBuffer(data);
@@ -825,6 +826,10 @@ export class SimpleMQTNLDriverTunnel extends SimpleMQTNLDriver {
         `[TUNNEL] tidak ada handler di port ${frame.dstPort} (dari ${frame.srcAddress}:${frame.srcPort})`,
       );
     }
+  }
+
+  protected override isConfiguredPeer(srcAddress: string, dstPort: number): boolean {
+    return srcAddress === this.peerAddress && (dstPort === this.tunnelPort || dstPort === this.controlPort);
   }
 
   public override getStats() {

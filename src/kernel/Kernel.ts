@@ -17,6 +17,7 @@ import { SimpleMQTNLDriver, Mqtnl2Options } from "./devices/SimpleMQTNLDriver";
 import { deriveNetwork } from "../common/mqtnl2/Mqtnl2Keys";
 import { isValidAddress } from "../common/mqtnl2/Mqtnl2Frame";
 import { codeFsFromVfs, loadNetworkCode, loadTunnelNetwork } from "../common/mqtnl2/NetworkCodeFile";
+import { loadNodeFirewall } from "../common/NodeFirewall";
 import { SimpleMQTNLDriverTunnel } from "./devices/SimpleMQTNLDriverTunnel";
 import { TTYManager } from "./tty/TTYManager";
 import { TTYDevice } from "./devices/TTYDevice";
@@ -45,7 +46,7 @@ import { std } from "@tsix/Application";
 export class Kernel {
     // Versi kernel saat ini
     private codename: string = "Dinawari";
-    private version: string = "0.4.1.20261208.1";
+    private version: string = "0.5.0.20261211.1";
 
     public getCodename(): string {
         return this.codename;
@@ -234,6 +235,15 @@ export class Kernel {
         // this.bootLog(`HAL: Registered 'fb0' (framebuffer) mapped to TTY1.`);
         // this.bootLog(`HAL: Registered ${Object.keys(ttysDevs).length} Virtual Console devices (tty1-16).`);
         // this.bootLog("Populating /dev with hardware device nodes... done.");
+
+        // Firewall paket masuk (`/etc/firewall.conf`). Tidak ada berkas = mati.
+        if (this.rootFs) {
+            const fwFs = codeFsFromVfs(this.rootFs);
+            SimpleMQTNLDriver.setFirewallLoader(() => loadNodeFirewall(fwFs));
+            const fw = await SimpleMQTNLDriver.reloadFirewall(false);
+            for (const err of fw.errors) this.bootLog(`FIREWALL: ${err}`, false);
+            if (fw.active) this.bootLog("FIREWALL: input rules active", true);
+        }
 
         // Initialize Network Interfaces
         if (cfg.network.interfaces) {

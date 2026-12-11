@@ -15,6 +15,7 @@ import { NetworkKeys, deriveNetwork, senderKey } from "../../common/mqtnl2/Mqtnl
 import { FrameType, Flags as Mqtnl2Flags, Fmt, Mqtnl2Header, openFrame, sealFrame, unicastTopic } from "../../common/mqtnl2/Mqtnl2Frame";
 import { ReplayWindow } from "../../common/mqtnl2/ReplayWindow";
 import { Mqtnl2CounterStore } from "./Mqtnl2CounterStore";
+import { NodeFirewallLoad, NodeFirewallRules, nodeFirewallBlocks } from "../../common/NodeFirewall";
 
 /** Kredensial broker untuk satu interface (SEC-21b). */
 export interface BrokerAuthOptions {
@@ -95,6 +96,69 @@ export class SimpleMQTNLDriver implements IDevice {
   /** listAgents(): Nama semua agent enkripsi yang terdaftar di registry. */
   public static listAgents(): string[] {
     return [...SimpleMQTNLDriver.agentRegistry.keys()];
+  }
+
+  // [FIREWALL] Aturan masuk berlaku untuk semua interface; null = mati.
+  private static firewallRules: NodeFirewallRules | null = null;
+  private static firewallLoader: (() => Promise<NodeFirewallLoad>) | null = null;
+  /** `alamat|portLokal` yang pernah kita kirimi: balasannya boleh masuk. */
+  private outbound: Set<string> = new Set();
+  /** `portLokal` → batas waktu menerima balasan broadcast. */
+  private broadcastUntil: Map<number, number> = new Map();
+  private firewallDrops = 0;
+
+  public static setFirewallLoader(loader: () => Promise<NodeFirewallLoad>): void {
+    SimpleMQTNLDriver.firewallLoader = loader;
+  }
+
+  /**
+   * Muat ulang `/etc/firewall.conf`. `strict` (dipakai `fw reload`): berkas yang
+   * mengandung error ditolak dan aturan lama tetap berlaku. Tanpa strict (boot):
+   * baris yang sah tetap dipakai.
+   */
+  public static async reloadFirewall(strict = true): Promise<{ ok: boolean; active: boolean; errors: string[] }> {
+    const loaded = SimpleMQTNLDriver.firewallLoader
+      ? await SimpleMQTNLDriver.firewallLoader()
+      : ({ status: "none" } as const);
+    const errors =
+      loaded.status === "error" ? [loaded.reason] : loaded.status === "ok" ? loaded.errors : [];
+    const ok = errors.length === 0;
+    if (ok || !strict) {
+      SimpleMQTNLDriver.firewallRules = loaded.status === "ok" ? loaded.rules : null;
+    }
+    return { ok, active: SimpleMQTNLDriver.firewallRules !== null, errors };
+  }
+
+  /** Catat pengiriman supaya balasannya dikenali (dilepas saat port ditutup). */
+  protected noteOutbound(address: string, srcPort: number): void {
+    if (address === "*") {
+      this.broadcastUntil.set(srcPort, Date.now() + 30000);
+      return;
+    }
+    const key = `${address.toLowerCase()}|${srcPort}`;
+    this.outbound.delete(key);
+    this.outbound.add(key);
+    if (this.outbound.size > 4096) this.outbound.delete(this.outbound.values().next().value as string);
+  }
+
+  /** Paket dari relay/peer yang dikonfigurasi sendiri; allow-list tidak berlaku. */
+  protected isConfiguredPeer(_srcAddress: string, _dstPort: number): boolean {
+    return false;
+  }
+
+  /** true = paket masuk harus dibuang. */
+  private firewallDrop(srcAddress: string, dstPort: number): boolean {
+    const rules = SimpleMQTNLDriver.firewallRules;
+    if (!rules) return false;
+    const isReply =
+      this.outbound.has(`${String(srcAddress).toLowerCase()}|${dstPort}`) ||
+      (this.broadcastUntil.get(dstPort) ?? 0) > Date.now() ||
+      this.isConfiguredPeer(srcAddress, dstPort);
+    const reason = nodeFirewallBlocks(rules, srcAddress, dstPort, isReply);
+    if (!reason) return false;
+    this.firewallDrops++;
+    this.logger.debug(`[FIREWALL] drop ${srcAddress} -> port ${dstPort} (${reason})`);
+    return true;
   }
 
   private client: mqtt.MqttClient | null = null;
@@ -270,7 +334,7 @@ export class SimpleMQTNLDriver implements IDevice {
     }
   }
 
-  private handleIncomingMessage(topic: string, message: Buffer | string) {
+  private handleIncomingMessage(topic: string, message: Buffer | string, loopback = false) {
     if (this.net) {
       this.handleMqtnl2Message(topic, Buffer.isBuffer(message) ? message : Buffer.from(message, "utf8"));
       return;
@@ -313,6 +377,10 @@ export class SimpleMQTNLDriver implements IDevice {
         );
         return;
       }
+
+      // Sebelum apa pun menyimpan state dari paket ini. Loopback dikecualikan
+      // lewat jalurnya, bukan lewat alamat sumber (yang bisa dipalsukan).
+      if (!loopback && this.firewallDrop(packet.header.srcAddress, packet.header.dstPort)) return;
 
       // [MULTI-PROTO] Catat protocol pengirim — SETELAH filter alamat, dan
       // hanya dari paket unicast yang memang ditujukan ke kita (SEC-22).
@@ -602,7 +670,7 @@ export class SimpleMQTNLDriver implements IDevice {
     flag: number = PacketFlags.FLAG_DATA,
   ): boolean {
     const handler = this.onMessageHandlers.get(dstPort);
-    if (!handler) return false;
+    if (!handler || this.firewallDrop(srcAddress, dstPort)) return false;
 
     handler({
       src: srcAddress,
@@ -646,6 +714,10 @@ export class SimpleMQTNLDriver implements IDevice {
   public unregisterHandler(port: number) {
     this.onMessageHandlers.delete(port);
     this.portProcess.delete(port);
+    this.broadcastUntil.delete(port);
+    for (const key of this.outbound) {
+      if (key.endsWith(`|${port}`)) this.outbound.delete(key);
+    }
     this.unregisterPortSecurity(port); // Prevent security settings from persisting
     // Pin protocol per-port juga harus dibuang: PortManager melepas nomor port
     // ini saat CLOSE, jadi nomor itu bisa dipakai ulang — kalau pin-nya
@@ -686,6 +758,7 @@ export class SimpleMQTNLDriver implements IDevice {
     // langsung ke receiver tanpa keluar ke broker MQTT. Aplikasi userland
     // tetap menganggapnya sebagai node MQTN biasa.
     const localTarget = SimpleMQTNLDriver.findLocal(address);
+    if (!localTarget) this.noteOutbound(address, srcPort);
 
     // Cek koneksi hanya untuk paket yang benar-benar keluar ke broker.
     if (!localTarget && (!this.client || !this.client.connected)) return false;
@@ -869,7 +942,7 @@ export class SimpleMQTNLDriver implements IDevice {
         this.logger.info(
           `[DRIVER] MQTNL LOOPBACK -> ${address} (${payloadBuffer.length} bytes)`,
         );
-        localTarget.handleIncomingMessage(topic, payloadBuffer);
+        localTarget.handleIncomingMessage(topic, payloadBuffer, true);
       } else {
         // Promise-based publish to ensure it's on the wire before returning
         await new Promise((resolve) => {
@@ -942,7 +1015,7 @@ export class SimpleMQTNLDriver implements IDevice {
   }
 
   /** Frame terverifikasi (atau loopback lokal): ADDR_*, filter alamat, reassembly. */
-  private mqtnl2Receive(h: Mqtnl2Header, payload: Buffer, raw?: Buffer) {
+  private mqtnl2Receive(h: Mqtnl2Header, payload: Buffer, raw?: Buffer, loopback = false) {
     const net = this.net!;
 
     if (h.type === FrameType.ADDR_PROBE) {
@@ -969,6 +1042,7 @@ export class SimpleMQTNLDriver implements IDevice {
     }
 
     if (h.dst !== this.localAddress && h.dst !== "*") return;
+    if (!loopback && this.firewallDrop(h.src, h.dstPort)) return;
 
     let assembled: Buffer;
     if (h.fragCount === 1) {
@@ -1117,7 +1191,7 @@ export class SimpleMQTNLDriver implements IDevice {
     };
     if (localTarget) {
       // Loopback di proses yang sama: tidak lewat broker, jadi tidak perlu AEAD jaringan.
-      localTarget.mqtnl2Receive(header, chunk);
+      localTarget.mqtnl2Receive(header, chunk, undefined, true);
       return null;
     }
     const topic = unicastTopic(net.keys.networkIdText, dst);
@@ -1246,6 +1320,7 @@ export class SimpleMQTNLDriver implements IDevice {
             },
           }
         : {}),
+      firewall: { active: SimpleMQTNLDriver.firewallRules !== null, drops: this.firewallDrops },
       deviceName: this.name,
       address: this.localAddress,
       broker: SimpleMQTNLDriver.redactBrokerUrl(this.brokerUrl),
@@ -1276,6 +1351,9 @@ export class SimpleMQTNLDriver implements IDevice {
     return false;
   }
   public ioctl(cmd: number, arg: any): any {
+    // SMQTNL_IOCTL_FIREWALL_RELOAD: tanpa argumen; hanya membaca ulang berkas
+    // milik root, jadi pemanggil tidak bisa memasukkan aturan sendiri.
+    if (cmd === 0x1003) return SimpleMQTNLDriver.reloadFirewall();
     if (cmd === 0x1001) {
       // SMQTNL_IOCTL_UPGRADE_SECURITY
       const { port, sessionKey, agent } = arg as {
