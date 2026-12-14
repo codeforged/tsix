@@ -70,3 +70,15 @@ describe("tsh: profile dan source", () => {
         expect(output()).toContain("/tmp/tidak-ada");
     });
 });
+
+describe("tsh: comments at the prompt", () => {
+    it("drops a trailing comment but keeps a quoted or escaped #", async () => {
+        const { sh, output } = makeShell({});
+        await sh.handleCommand("echo halo   # komentar");
+        await sh.handleCommand('echo "a # b"');
+        await sh.handleCommand('echo "c \\" # d"');
+        await sh.handleCommand("# hanya komentar");
+
+        expect(output()).toBe('halo\na # b\nc " # d\n');
+    });
+});

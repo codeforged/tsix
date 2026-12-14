@@ -5,6 +5,7 @@ import {
     findTopLevelOperators,
     isKnownShell,
     parseScriptLines,
+    stripShellComment,
     scriptShebang,
     splitRawWords,
     splitTopLevel,
@@ -1384,7 +1385,8 @@ export class main implements IProgram {
     }
 
     private async handleCommand(input: string): Promise<string> {
-        const trimmedInput = input.trim();
+        // `#` comments apply at the prompt too, not only in script files.
+        const trimmedInput = stripShellComment(input).trim();
         if (!trimmedInput) return "";
 
         // Multi-command: pisah `;` TAPI hormati tanda kutip & escape —

@@ -120,6 +120,10 @@ export class main implements IProgram {
         const processFile = async (path: string) => {
             try {
                 const stat = await fs.stat(path);
+                if (!stat) {
+                    await std.print(`grep: ${path}: No such file or directory\n`);
+                    return;
+                }
                 if (stat.type === "DIRECTORY") {
                     if (recursive) {
                         const items = await fs.ls(path);

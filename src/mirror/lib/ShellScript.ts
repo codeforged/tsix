@@ -41,6 +41,11 @@ export function stripShellComment(line: string): string {
     let quote: string | null = null;
     for (let i = 0; i < line.length; i++) {
         const ch = line[i];
+        // An escaped quote (`\"`) does not open or close a string.
+        if (ch === "\\" && quote !== "'") {
+            i++;
+            continue;
+        }
         if (quote) {
             if (ch === quote) quote = null;
             continue;
