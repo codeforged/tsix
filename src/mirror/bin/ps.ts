@@ -13,6 +13,7 @@ import { detectColor, setColorEnabled, tone, wrap } from "@tsix/ansiLib";
  *
  * Flags:
  * aux, -e, -a: Show all processes.
+ * --exited   : Include processes that exited more than 1 hour ago.
  * --mem      : Show per-process memory (isolate heap).
  * --sort-mem : Sort by memory usage (implies --mem).
  * --charset  : box | rounded | double | compact | ascii | markdown | none.
@@ -24,11 +25,15 @@ const HELP =
     "Report process status.\n" +
     "Options:\n" +
     "  aux, -a, -e   Show all processes\n" +
+    "  --exited      Include processes that exited more than 1 hour ago\n" +
     "  --mem         Show per-process memory (isolate heap)\n" +
     "  --sort-mem    Sort by memory (implies --mem)\n" +
     "  --charset N   box | rounded | double | compact | ascii | markdown | none\n" +
     "  --width N     Force table width in cells (default: TTY width - 1)\n" +
     "  --no-color    Disable ANSI colors\n";
+
+/** Exited processes older than this are hidden unless `--exited` is given. */
+const EXITED_TTL_MS = 60 * 60 * 1000;
 
 /** `--flag value` atau `--flag=value`. */
 function flagValue(args: string[], name: string): string | undefined {
@@ -100,7 +105,14 @@ export class main implements IProgram {
         // `ps --charset box` (ada huruf "a") diam-diam menampilkan SEMUA proses.
         const showAll = args.some((a) => a === "aux" || a === "-aux" || /^-[aefx]+$/.test(a));
 
-        const filtered = showAll ? processes : processes.filter((proc) => proc.uid === userInfo.uid);
+        const owned = showAll ? processes : processes.filter((proc) => proc.uid === userInfo.uid);
+
+        // Hide old zombies: thousands of them make the table too slow to render.
+        const cutoff = Date.now() - EXITED_TTL_MS;
+        const filtered = args.includes("--exited")
+            ? owned
+            : owned.filter((proc) => !(proc.exitedAt < cutoff));
+        const hidden = owned.length - filtered.length;
 
         // Sort when requested so the largest consumer shows up first.
         const ordered = sortMem ? [...filtered].sort((a, b) => memTotal(b) - memTotal(a)) : filtered;
@@ -189,9 +201,11 @@ export class main implements IProgram {
                 if (nodeVer) out.push(`  Host Node: ${nodeVer}`);
                 out.push("Try again, or check the kernel log for worker errors.");
             }
-        } else if (!showAll && processes.length > filtered.length) {
+        } else if (!showAll && processes.length > owned.length) {
             note(`Total ${processes.length} processes. Use 'ps aux' to see all.`);
         }
+
+        if (hidden > 0) note(`${hidden} exited over 1 hour ago hidden. Use 'ps --exited' to show them.`);
 
         return out.join("\n");
     }

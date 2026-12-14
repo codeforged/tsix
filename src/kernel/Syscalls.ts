@@ -1005,6 +1005,7 @@ export class SyscallDispatcher {
                     cwd: p.cwd,
                     ttyId: p.ttyId,
                     uuid: (p as any).uuid,
+                    exitedAt: p.exitedAt,
                     // null = proses tanpa worker (mis. PCB zombie) atau worker tak dapat dibaca.
                     // heapUsed/heapTotal/external dalam BYTE, milik isolate proses itu sendiri.
                     mem: includeMemory ? mem[i] : undefined,
