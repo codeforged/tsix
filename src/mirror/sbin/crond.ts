@@ -81,17 +81,17 @@ export class main implements IProgram {
 
         await std.log(`[crond] Started with ${entries.length} entries`);
 
-        // Eksekusi @reboot entries
-        const rebootEntries = entries.filter(e => e.isReboot);
-        for (const entry of rebootEntries) {
-            await std.log(`[crond] @reboot: ${entry.command}`);
-            this.execInBackground(entry.command).catch(() => { });
-        }
-
         // Daemonize by default — --foreground untuk tetap di TTY (debug)
         if (!args.includes("--foreground") && !args.includes("-f")) {
             await shell.daemonize("Cron Daemon");
             await std.log("[crond] Detached from TTY, running as daemon");
+        }
+
+        // Run @reboot entries after detaching, so the jobs do not inherit the TTY
+        const rebootEntries = entries.filter(e => e.isReboot);
+        for (const entry of rebootEntries) {
+            await std.log(`[crond] @reboot: ${entry.command}`);
+            this.execInBackground(entry.command).catch(() => { });
         }
 
         // Cron loop: cek tiap menit
@@ -244,7 +244,9 @@ export class main implements IProgram {
                 (a.startsWith('"') && a.endsWith('"')) ? a.slice(1, -1) :
                     (a.startsWith("'") && a.endsWith("'")) ? a.slice(1, -1) : a
             );
-            await this.shell.exec(prog, args);
+            const { pid } = await this.shell.exec(prog, args);
+            // Reap the job when it ends, otherwise it stays in `ps` as EXITED.
+            await this.shell.waitpid(pid);
         } catch (e: any) {
             await this.std.log(`[crond] Failed: ${cmd}: ${e.message}`);
         }

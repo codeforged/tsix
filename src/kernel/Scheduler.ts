@@ -51,6 +51,7 @@ export interface PCB {
     // Environment Variables
     env: Record<string, string>;
     exitCode?: number; // Explicit exit code set by Syscall
+    exitedAt?: number; // Time of exit (epoch ms), used by ps to age out zombies
     ttyId?: number;    // ID Virtual Console (TTY) tempat proses ini berjalan
     uuid?: string;     // Unique Application Identity (Persistent across PID changes)
 }
@@ -194,7 +195,8 @@ export class Scheduler {
         }
 
         // Proses yang ditunggu (foreground) berhak menerima interrupt Ctrl+C
-        this.setForegroundProcess(pid, pcb.ttyId);
+        // A process without a TTY (child of a daemon) must not take over TTY1.
+        if (pcb.ttyId) this.setForegroundProcess(pid, pcb.ttyId);
 
         return new Promise((resolve) => {
             if (!this.waitQueue.has(pid)) {
@@ -499,6 +501,7 @@ export class Scheduler {
             if (pcb.state === (ProcessState as any).REEXECING) return;
 
             pcb.state = ProcessState.EXITED;
+            pcb.exitedAt = Date.now();
 
             // Use explicit exitCode if set (from EXIT syscall), otherwise use worker exit code
             const finalCode = pcb.exitCode !== undefined ? pcb.exitCode : (code || 0);
@@ -566,6 +569,7 @@ export class Scheduler {
         pcb.name = path.basename(appPath);
         pcb.state = ProcessState.READY;
         pcb.exitCode = undefined;
+        pcb.exitedAt = undefined;
 
         // 4. Spawn new worker
         this.spawnWorker(pcb, { appPath, args });

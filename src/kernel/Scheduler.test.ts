@@ -142,6 +142,14 @@ describe("Scheduler (A2)", () => {
         expect(pcb).not.toBeNull();
     });
 
+    it("A2.22 waitpid on a process without a TTY leaves TTY1 foreground alone", () => {
+        const shell = scheduler.createProcess("shell")!;
+        const job = scheduler.createProcess("job")!;
+        scheduler.setForegroundProcess(shell.pid, 1);
+        void scheduler.waitpid(job.pid);
+        expect(scheduler.getForegroundProcess(1)).toBe(shell.pid);
+    });
+
     it("A2.21 waitpid on non-existent PID returns 0", async () => {
         const code = await scheduler.waitpid(99999);
         expect(code).toBe(0);
