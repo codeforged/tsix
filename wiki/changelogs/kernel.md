@@ -6,6 +6,17 @@
 
 ## 2026-12-14
 
+### `tssh [user@]host perintah`: jalankan satu perintah tanpa shell interaktif
+
+- **Versi:** base-system `0.5.7`; tssh `1.2.0`; tsshd `1.2.0`.
+- **Perubahan:** perintah diteruskan ke `/bin/login` dan dijalankan `tsh -c` setelah password benar,
+  dengan hak user tersebut. Protokol `tssh` v2: klien mengumumkan versinya, kunci sesi diikat ke
+  nonce server sehingga rekaman sesi tidak bisa diputar ulang. `tsshd --require-v2` menolak klien lama.
+  `tsshd` menguras sisa output PTY sebelum menutup sesi.
+- **Perhatian:** klien dan server lama tetap bisa saling konek (v1) untuk shell biasa. Perintah butuh
+  server baru. Sesi v1 masih bisa diputar ulang. Exit status perintah belum diteruskan ke klien.
+- **Oleh:** Claude · **Laporan:** andriansah
+
 ### Job cron tidak lagi menumpuk sebagai proses EXITED
 
 - **Versi:** kernel `0.4.3.20261214.1`; base-system `0.5.5`; procutils `1.0.1`; scheduler `1.0.1`.

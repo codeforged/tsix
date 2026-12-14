@@ -3,7 +3,7 @@
     "packages": [
         {
             "name": "base-system",
-            "version": "0.5.6",
+            "version": "0.5.7",
             "description": "TSIX base system: essential VFS, shared runtime, kernel and bootloader host infrastructure.",
             "author": "TSIX",
             "needReboot": true,
@@ -2061,10 +2061,13 @@
         },
         {
             "name": "tssh",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "Klien SSH TSIX.",
             "author": "TSIX",
             "needReboot": false,
+            "depends": [
+                "base-system>=0.5.7"
+            ],
             "items": [
                 {
                     "src": "/usr/bin/tssh",
@@ -2080,10 +2083,13 @@
         },
         {
             "name": "tsshd",
-            "version": "1.1.0",
+            "version": "1.2.0",
             "description": "Daemon SSH server TSIX (dijalankan rc.local sebelum login).",
             "author": "TSIX",
             "needReboot": false,
+            "depends": [
+                "base-system>=0.5.7"
+            ],
             "items": [
                 {
                     "src": "/usr/bin/tsshd",
