@@ -1,24 +1,61 @@
 import { UserLib } from "@tsix/UserLib";
 import { PacketFlags } from "@common/PacketFlags";
 import { SecurityAgent } from "@common/SecurityAgent";
-import { TSSHProtocol, TSSHOpcode, TSSHChannel } from "@common/protocols/TSSHProtocol";
+import { TSSHProtocol, TSSHOpcode, TSSHChannel, encodeConnectRequest, parseServerHello, TSSH_V2 } from "@common/protocols/TSSHProtocol";
+
+const USAGE =
+    "Usage: tssh [-p port] [-i interface] [user@]<address> [port] [command...]\n" +
+    "TSIX Secure Shell Client. With a command, run it and exit (password is still asked).\n";
+
+/**
+ * Own options end at the command: everything after it is sent verbatim, so
+ * `tssh host df -h` passes `-h` to `df`.
+ */
+export function parseClientArgs(args: string[]) {
+    let dest = "";
+    let port: number | undefined;
+    let iface: string | undefined;
+    let help = false;
+    let i = 0;
+    for (; i < args.length; i++) {
+        const a = args[i];
+        if (a === "--help" || a === "-h") help = true;
+        else if (a === "-p") port = Number(args[++i]);
+        else if (a === "-i") iface = args[++i];
+        else if (!dest) dest = a;
+        else if (port === undefined && /^\d+$/.test(a)) port = Number(a);
+        else if (iface === undefined && /^s?mqtnl\d+$/.test(a)) iface = a;
+        else break;
+    }
+    const at = dest.lastIndexOf("@");
+    return {
+        help: help || !dest,
+        user: at > 0 ? dest.slice(0, at) : undefined,
+        host: dest.slice(at + 1),
+        port: port || 24,
+        iface,
+        command: args.slice(i).join(" "),
+    };
+}
 
 export default class TSSHClient {
     async execute(lib: UserLib, args: string[]) {
         const netstat = await lib.net.netstat();
         const defaultInterface = netstat.defaultDevice;
 
-        if (args.includes("--help") || args.includes("-h") || args.length < 1) {
-            await lib.std.print("Usage: tssh <remote_address> [port] [interface]\nTSIX Secure Shell Client.\n");
+        const opts = parseClientArgs(args);
+        if (opts.help) {
+            await lib.std.print(USAGE);
             return;
         }
 
-        const remoteAddr = args[0];
-        const remotePort = parseInt(args[1]) || 24;
-        const iface = args[2] || defaultInterface;
+        const remoteAddr = opts.host;
+        const remotePort = opts.port;
+        const iface = opts.iface || defaultInterface;
+        const quiet = opts.command !== ""; // only the command's output
         const localPort = 4000 + Math.floor(Math.random() * 1000);
 
-        lib.std.print(`[tssh] Connecting to ${remoteAddr}:${remotePort}...\n`);
+        if (!quiet) lib.std.print(`[tssh] Connecting to ${remoteAddr}:${remotePort}...\n`);
 
         const fd = await lib.net.socket();
         await lib.net.bind(fd, localPort, iface);
@@ -29,12 +66,18 @@ export default class TSSHClient {
 
         try {
             // --- PHASE 1: HANDSHAKE ---
-            const reqPkt = TSSHProtocol.pack(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL);
+            const reqPkt = TSSHProtocol.pack(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL, TSSH_V2);
             await lib.net.sendto(fd, remoteAddr, remotePort, reqPkt, PacketFlags.FLAG_DATA, localPort);
 
             const resp = await this.waitForOpcode(lib, fd, TSSHOpcode.HANDSHAKE_RESP, 5000);
             if (!resp) {
                 lib.std.print(`[tssh] Connection failed (No handshake response).\n`);
+                return;
+            }
+
+            const { nonce } = parseServerHello(resp.payload);
+            if (opts.command && !nonce) {
+                lib.std.print(`[tssh] The server does not support remote commands (update tsshd).\n`);
                 return;
             }
 
@@ -60,15 +103,15 @@ export default class TSSHClient {
             // per-port (1 key/port) tidak cukup. Jadi driver dibiarkan plain
             // (jangan upgrade ioctl 0x1001), hanya framing biner-nya pakai Binfeo.
             const agent = new SecurityAgent();
-            agent.setSessionKey(sessionKey);
+            agent.setSessionKey(nonce ? SecurityAgent.bindSessionKey(sessionKey, nonce) : sessionKey);
 
             // --- PHASE 3: SESSION CONNECT ---
-            // Payload kosong: server selalu menjalankan /bin/login.js (mode
-            // perintah langsung `-c` sudah dihapus).
-            const connReq = TSSHProtocol.pack(TSSHOpcode.CONNECT_REQ, TSSHChannel.CONTROL, agent.securePacketOut(""));
+            // The server always runs /bin/login.js; user and command only pre-fill it.
+            const request = encodeConnectRequest({ user: opts.user, command: opts.command || undefined });
+            const connReq = TSSHProtocol.pack(TSSHOpcode.CONNECT_REQ, TSSHChannel.CONTROL, agent.securePacketOut(request));
             await lib.net.sendto(fd, remoteAddr, remotePort, connReq, PacketFlags.FLAG_DATA, localPort);
 
-            lib.std.print(`[tssh] Session encrypted. Requesting TTY...\n`);
+            if (!quiet) lib.std.print(`[tssh] Session encrypted. Requesting TTY...\n`);
 
             // --- PHASE 4: BINARY TERMINAL BRIDGE ---
             let active = true;
@@ -157,7 +200,7 @@ export default class TSSHClient {
             await bridgeOut();
 
             await lib.std.setRawMode(false);
-            lib.std.print("\n[tssh] Connection closed.\n");
+            if (!quiet) lib.std.print("\n[tssh] Connection closed.\n");
         } catch (e: any) {
             await lib.std.setRawMode(false);
             lib.std.print(`\n[tssh] Error: ${e.message}\n`);
@@ -198,9 +241,7 @@ export default class TSSHClient {
      * dengan hasil hitung, respons ditolak.
      */
     private async acceptServerKey(lib: UserLib, host: string, payload: string): Promise<string | null> {
-        const sep = payload.indexOf("::");
-        const serverPubKey = sep === -1 ? payload : payload.substring(0, sep);
-        const claimedFp = sep === -1 ? "" : payload.substring(sep + 2).trim();
+        const { publicKey: serverPubKey, fingerprint: claimedFp } = parseServerHello(payload);
         if (!serverPubKey.includes("PUBLIC KEY")) {
             lib.std.print(`[tssh] Security Error: Invalid server public key.\n`);
             return null;

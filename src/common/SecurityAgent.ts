@@ -189,6 +189,14 @@ export class SecurityAgent implements ISecurityAgent {
   }
 
   /**
+   * Bind a client-chosen key to a server nonce (TSSH v2): a recorded key
+   * exchange then yields another key in a new session, so it cannot be replayed.
+   */
+  public static bindSessionKey(key: Buffer, serverNonce: string): Buffer {
+    return crypto.createHmac("sha256", key).update(`tssh-v2:${serverNonce}`).digest();
+  }
+
+  /**
    * securePacketOut(): Encrypt string.
    * V2: Concatenated Hex (IV[12] + Tag[16] + Ciphertext)
    * Fallback: Literal String -- "Plain" for handshakes

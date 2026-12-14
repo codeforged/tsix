@@ -113,6 +113,13 @@ describe("scripts/tssh", () => {
         expect(parseArgs(["tsix", "24", "--broker", "mqtt://b", "--save"])).toEqual({
             rest: ["tsix", "24"],
             opts: { broker: "mqtt://b", save: "1" },
+            command: "",
+        });
+        // Everything after the destination (and port) belongs to the command.
+        expect(parseArgs(["--save", "root@tsix", "24", "df", "-h", "--x"])).toEqual({
+            rest: ["root@tsix", "24"],
+            opts: { save: "1" },
+            command: "df -h --x",
         });
         expect(() => parseArgs(["tsix", "--code", "x"])).toThrow("unknown option");
     });

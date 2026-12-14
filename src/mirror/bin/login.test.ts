@@ -215,3 +215,34 @@ describe("login --verify (SEC-24)", () => {
         expect(other.files["/tmp/ok"]).toBe("OK");
     });
 });
+
+describe("login: --command (tssh user@host cmd)", () => {
+    const args = ["--remote", "--command", "ls /", "alice"];
+
+    it("runs the command only after the password, with the user's privileges", async () => {
+        const lib = makeLib([]);
+        lib.std.readPassword = vi.fn(async () => "rahasia");
+        await makeLogin().execute(lib, args);
+
+        expect(lib.shell.setuid).toHaveBeenCalledWith(1000);
+        expect(lib.shell.exec).toHaveBeenCalledWith("/bin/tsh", ["-c", "ls /"]);
+        expect(lib.shell.setuid.mock.invocationCallOrder[0]).toBeLessThan(lib.shell.exec.mock.invocationCallOrder[0]);
+    });
+
+    it("never runs the command on a wrong password", async () => {
+        const lib = makeLib([]);
+        lib.std.readPassword = vi.fn(async () => "salah");
+        await makeLogin().execute(lib, args);
+
+        expect(lib.std.readPassword).toHaveBeenCalledTimes(Login.MAX_ATTEMPTS);
+        expect(lib.shell.exec).not.toHaveBeenCalled();
+    });
+
+    it("still rejects remote root with the default password", async () => {
+        const lib = makeLib([]);
+        lib.std.readPassword = vi.fn(async () => "root");
+        await makeLogin().execute(lib, ["--remote", "--command", "reboot", "root"]);
+
+        expect(lib.shell.exec).not.toHaveBeenCalled();
+    });
+});

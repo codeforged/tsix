@@ -123,6 +123,16 @@ export class main implements IProgram {
             return `Shell version ${this.version}`;
         }
 
+        // `tsh -c "<command>"`: run one command line and exit.
+        if (args[0] === "-c") {
+            await this.sourceProfile();
+            const output = await this.handleCommand(args[1] ?? "");
+            if (output) await lib.std.print(output + "\n");
+            const code = Number(await this.env("?")) || 0;
+            if (code !== 0) await this.shell.exit(code);
+            return "";
+        }
+
         // --- MODE NON-INTERAKTIF: `tsh <skrip.sh> [args...]` ---
         // Menjalankan skrip lalu keluar (tanpa prompt). Dipakai juga saat skrip
         // dijalankan di background — shell men-spawn dirinya sendiri sebagai

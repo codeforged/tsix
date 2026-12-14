@@ -1,6 +1,6 @@
 import { describe, it, expect, vi, beforeAll } from "vitest";
 import { SecurityAgent } from "@common/SecurityAgent";
-import { TSSHProtocol, TSSHOpcode, TSSHChannel } from "@common/protocols/TSSHProtocol";
+import { TSSHProtocol, TSSHOpcode, TSSHChannel, TSSH_V2 } from "@common/protocols/TSSHProtocol";
 import TSSHDaemon from "./tsshd";
 
 /**
@@ -8,7 +8,7 @@ import TSSHDaemon from "./tsshd";
  *
  * Mode perintah langsung (`tssh -c`) dihapus: daemon berjalan sebagai root,
  * jadi apa pun yang di-spawn tanpa lewat login ikut berjalan sebagai root.
- * Payload CONNECT_REQ diabaikan; autentikasi selalu dilakukan oleh login.
+ * Payload hanya mengisi argumen login; autentikasi selalu dilakukan oleh login.
  */
 
 let keys: { publicKey: string; privateKey: string };
@@ -40,7 +40,7 @@ function makeDaemon() {
 }
 
 /** Jalankan HANDSHAKE_REQ → KEY_EXCHANGE → CONNECT_REQ(payload) dari satu klien. */
-async function connectWith(command: string) {
+async function connectWith(command: string, { v2 = false, kex = true } = {}) {
     const lib = makeLib();
     const d = makeDaemon();
     const raw = { src: "client", port: 4500, localPort: 24 };
@@ -50,17 +50,82 @@ async function connectWith(command: string) {
         await d.handlePacket(lib, 3, sid, raw, pkt);
     };
 
-    await send(TSSHOpcode.HANDSHAKE_REQ);
+    await send(TSSHOpcode.HANDSHAKE_REQ, v2 ? TSSH_V2 : undefined);
 
     const sessionKey = SecurityAgent.generateSessionKey();
-    await send(TSSHOpcode.KEY_EXCHANGE, SecurityAgent.encryptWithPublicKey(keys.publicKey, sessionKey));
-
     const agent = new SecurityAgent();
-    agent.setSessionKey(sessionKey);
-    await send(TSSHOpcode.CONNECT_REQ, agent.securePacketOut(command));
+    let kexPayload = "";
+    if (kex) {
+        kexPayload = SecurityAgent.encryptWithPublicKey(keys.publicKey, sessionKey);
+        await send(TSSHOpcode.KEY_EXCHANGE, kexPayload);
+        const { nonce } = d.sessions.get(sid);
+        agent.setSessionKey(nonce ? SecurityAgent.bindSessionKey(sessionKey, nonce) : sessionKey);
+    }
+    const connect = agent.securePacketOut(command);
+    await send(TSSHOpcode.CONNECT_REQ, connect);
 
-    return { lib, d, sid };
+    return { lib, d, sid, send, kexPayload, connect };
 }
+
+describe("tsshd CONNECT_REQ with user and command", () => {
+    const request = (extra: object) => JSON.stringify(extra);
+
+    it("v2: hands both to login and never spawns the command itself", async () => {
+        const { lib } = await connectWith(request({ user: "alice", command: "ls ~/" }), { v2: true });
+        expect(lib.shell.exec).toHaveBeenCalledTimes(1);
+        const [path, args] = lib.shell.exec.mock.calls[0];
+        expect(path).toBe("/bin/login.js");
+        expect(args).toEqual(["--remote", "--command", "ls ~/", "alice"]);
+    });
+
+    it("v2: drops a user name that looks like an option", async () => {
+        const { lib } = await connectWith(request({ user: "--verify" }), { v2: true });
+        expect(lib.shell.exec.mock.calls[0][1]).toEqual(["--remote"]);
+    });
+
+    it("v1: ignores the payload", async () => {
+        const { lib } = await connectWith(request({ command: "reboot" }));
+        expect(lib.shell.exec.mock.calls[0][1]).toEqual(["--remote"]);
+    });
+
+    it("v2: a recorded key exchange and request do nothing in a new session", async () => {
+        const first = await connectWith(request({ command: "reboot" }), { v2: true });
+        for (const v2 of [true, false]) {
+            first.d.sessions.clear();
+            first.lib.shell.exec.mockClear();
+            await first.send(TSSHOpcode.HANDSHAKE_REQ, v2 ? TSSH_V2 : undefined);
+            await first.send(TSSHOpcode.KEY_EXCHANGE, first.kexPayload);
+            await first.send(TSSHOpcode.CONNECT_REQ, first.connect);
+            expect(first.lib.shell.exec).not.toHaveBeenCalled();
+        }
+    });
+
+    it("ignores a plaintext CONNECT_REQ sent without a key exchange", async () => {
+        const { lib } = await connectWith(request({ command: "reboot" }), { kex: false });
+        expect(lib.shell.exec).not.toHaveBeenCalled();
+    });
+
+    it("v2: a retried hello keeps the same nonce", async () => {
+        const lib = makeLib();
+        const d = makeDaemon();
+        const hello = TSSHProtocol.unpack(TSSHProtocol.pack(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL, TSSH_V2));
+        const raw = { src: "client", port: 4500, localPort: 24 };
+        await d.handlePacket(lib, 3, "client:4500", raw, hello);
+        const { nonce } = d.sessions.get("client:4500");
+        await d.handlePacket(lib, 3, "client:4500", raw, hello);
+        expect(d.sessions.get("client:4500").nonce).toBe(nonce);
+    });
+
+    it("--require-v2 ignores a v1 hello", async () => {
+        const lib = makeLib();
+        const d = makeDaemon();
+        d.requireV2 = true;
+        const hello = TSSHProtocol.unpack(TSSHProtocol.pack(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL));
+        await d.handlePacket(lib, 3, "client:4500", { src: "client", port: 4500, localPort: 24 }, hello);
+        expect(d.sessions.size).toBe(0);
+        expect(lib.net.sendto).not.toHaveBeenCalled();
+    });
+});
 
 describe("tsshd CONNECT_REQ", () => {
     it("payload kosong → spawn /bin/login.js di PTY sesi", async () => {

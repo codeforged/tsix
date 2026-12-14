@@ -3,6 +3,7 @@
  *
  *   npm run tssh -- <node> [port] --broker mqtt://host:1883 --code-file kode.txt --save
  *   npm run tssh -- <node>                    # setelah --save
+ *   npm run tssh -- root@<node> 'ls ~/'       # satu perintah lalu keluar
  *
  * Hanya MQTNL2. Login dan shell sepenuhnya urusan server (/bin/login).
  * Protokol dan kripto diambil dari src/common, sama dengan yang dipakai TSIX.
@@ -17,7 +18,7 @@ import { deriveNetwork, senderKey, decodeJoinCode } from "../src/common/mqtnl2/M
 import { Fmt, FrameType, isValidAddress, openFrame, sealFrame, unicastTopic, Mqtnl2Header } from "../src/common/mqtnl2/Mqtnl2Frame";
 import { ReplayWindow } from "../src/common/mqtnl2/ReplayWindow";
 import { SecurityAgent } from "../src/common/SecurityAgent";
-import { TSSHProtocol, TSSHOpcode, TSSHChannel, TSSHPacket } from "../src/common/protocols/TSSHProtocol";
+import { TSSHProtocol, TSSHOpcode, TSSHChannel, TSSHPacket, TSSHConnectRequest, encodeConnectRequest, parseServerHello, TSSH_V2 } from "../src/common/protocols/TSSHProtocol";
 
 /** Sama dengan driver kernel: frame tetap di bawah buffer MQTT ESP. */
 const FRAGMENT = 5120;
@@ -119,7 +120,12 @@ export class TsshSession {
     private active = false;
     private lastSeen = Date.now();
 
-    constructor(private readonly link: TsshLink, private readonly io: SessionIo, private readonly timeoutMs = 3000) {
+    constructor(
+        private readonly link: TsshLink,
+        private readonly io: SessionIo,
+        private readonly timeoutMs = 3000,
+        private readonly request: TSSHConnectRequest = {},
+    ) {
         link.onPacket = (pkt) => this.handle(pkt);
     }
 
@@ -127,26 +133,29 @@ export class TsshSession {
         let hello: TSSHPacket | null = null;
         // QoS 0: ulangi hello (server mengganti sesi yang masih pending).
         for (let i = 0; i < 3 && !hello; i++) {
-            this.link.send(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL);
+            this.link.send(TSSHOpcode.HANDSHAKE_REQ, TSSHChannel.CONTROL, TSSH_V2);
             hello = await this.wait(TSSHOpcode.HANDSHAKE_RESP);
         }
         if (!hello) throw new Error("no handshake response (is tsshd running? same network? firewall?)");
 
-        const [publicKey, claimed = ""] = hello.payload.toString("utf8").split("::");
+        const { publicKey, fingerprint: claimed, nonce } = parseServerHello(hello.payload);
         if (!publicKey.includes("PUBLIC KEY")) throw new Error("invalid server public key");
-        if (claimed.trim() && !SecurityAgent.verifyPinnedKey(publicKey, claimed.trim())) {
+        if (claimed && !SecurityAgent.verifyPinnedKey(publicKey, claimed)) {
             throw new Error("server fingerprint does not match its public key");
+        }
+        if (this.request.command && !nonce) {
+            throw new Error("the server does not support remote commands (update tsshd)");
         }
         if (!(await this.io.verifyHost(publicKey))) throw new Error("host key not accepted");
 
         const sessionKey = SecurityAgent.generateSessionKey();
         this.link.send(TSSHOpcode.KEY_EXCHANGE, TSSHChannel.CONTROL, SecurityAgent.encryptWithPublicKey(publicKey, sessionKey));
         if (!(await this.wait(TSSHOpcode.CONNECT_ACK))) throw new Error("key exchange failed");
-        this.agent.setSessionKey(sessionKey);
+        this.agent.setSessionKey(nonce ? SecurityAgent.bindSessionKey(sessionKey, nonce) : sessionKey);
 
         this.active = true;
         this.lastSeen = Date.now();
-        this.link.send(TSSHOpcode.CONNECT_REQ, TSSHChannel.CONTROL, this.agent.securePacketOut(""));
+        this.link.send(TSSHOpcode.CONNECT_REQ, TSSHChannel.CONTROL, this.agent.securePacketOut(encodeConnectRequest(this.request)));
         this.resize(rows, cols);
     }
 
@@ -209,7 +218,9 @@ export class TsshSession {
 
 // ─────────────────────────────── CLI ───────────────────────────────
 
-const USAGE = `Usage: tssh <node> [port] [options]
+const USAGE = `Usage: tssh [options] [user@]<node> [port] [command...]
+With a command, run it and exit (the password is still asked). Put options
+before the command, and quote it so your own shell does not expand it.
   --broker <url>       mqtt://host:1883 or mqtts://host:8883
   --code-file <path>   file containing the join code (tsixnet2-...)
   --username <u>       broker login (password: env TSSH_BROKER_PASSWORD)
@@ -275,7 +286,8 @@ async function verifyKnownHost(host: string, publicKey: string): Promise<boolean
     return true;
 }
 
-export function parseArgs(argv: string[]): { rest: string[]; opts: Record<string, string> } {
+export function parseArgs(argv: string[]): { rest: string[]; opts: Record<string, string>; command: string } {
+    let command = "";
     const rest: string[] = [];
     const opts: Record<string, string> = {};
     for (let i = 0; i < argv.length; i++) {
@@ -285,13 +297,17 @@ export function parseArgs(argv: string[]): { rest: string[]; opts: Record<string
             if (!["--broker", "--code-file", "--username", "--ca", "--name"].includes(a)) throw new Error(`unknown option ${a}`);
             if (i + 1 >= argv.length) throw new Error(`${a} needs a value`);
             opts[a.slice(2)] = argv[++i];
-        } else rest.push(a);
+        } else if (rest.length === 0 || (rest.length === 1 && /^\d+$/.test(a))) rest.push(a);
+        else {
+            command = argv.slice(i).join(" "); // verbatim from here on
+            break;
+        }
     }
-    return { rest, opts };
+    return { rest, opts, command };
 }
 
 async function main(): Promise<void> {
-    const { rest, opts } = parseArgs(process.argv.slice(2));
+    const { rest, opts, command } = parseArgs(process.argv.slice(2));
     if (opts.help || opts.h || rest.length < 1) return void process.stdout.write(USAGE);
 
     const configFile = path.join(HOME, "config.json");
@@ -309,7 +325,10 @@ async function main(): Promise<void> {
     const decoded = decodeJoinCode(config.code);
     if ("error" in decoded) throw new Error(decoded.error);
 
-    const host = rest[0];
+    const at = rest[0].lastIndexOf("@");
+    const user = at > 0 ? rest[0].slice(0, at) : undefined;
+    const host = rest[0].slice(at + 1);
+    const quiet = command !== ""; // only the command's output
     const port = Number(rest[1] ?? 24);
     const name = opts.name ?? `tssh-${crypto.randomBytes(4).toString("hex")}`;
     if (!isValidAddress(host)) throw new Error(`invalid node address: ${host}`);
@@ -317,7 +336,7 @@ async function main(): Promise<void> {
     if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error(`invalid port: ${rest[1]}`);
     if (opts.save) writePrivate(configFile, JSON.stringify(config, null, 2) + "\n");
 
-    console.log(`[tssh] Connecting to ${host}:${port} as ${name}...`);
+    if (!quiet) console.log(`[tssh] Connecting to ${host}:${port} as ${name}...`);
     const client = await mqtt.connectAsync(config.broker, {
         username: config.username,
         password: config.password,
@@ -331,7 +350,7 @@ async function main(): Promise<void> {
     const finish = (reason: string, code = 0) => {
         if (timer) clearInterval(timer);
         if (tty) process.stdin.setRawMode(false);
-        process.stdout.write(`\r\n[tssh] Connection closed (${reason}).\r\n`);
+        if (!quiet || reason !== "session ended") process.stdout.write(`\r\n[tssh] Connection closed (${reason}).\r\n`);
         client.end(false, {}, () => process.exit(code));
     };
 
@@ -350,7 +369,7 @@ async function main(): Promise<void> {
         verifyHost: (key) => verifyKnownHost(host, key),
         output: (text) => process.stdout.write(text),
         closed: (reason) => finish(reason),
-    });
+    }, undefined, { user, command: command || undefined });
 
     try {
         await session.connect(...size());

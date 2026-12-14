@@ -143,6 +143,14 @@ export default class Login {
         const remote = !!args && args[0] === "--remote";
         if (remote) args = args.slice(1);
 
+        // `--command <cmd>`: run one command after authentication instead of an
+        // interactive shell (`tssh user@host cmd`).
+        let command: string | null = null;
+        if (args?.[0] === "--command") {
+            command = args[1] ?? "";
+            args = args.slice(2);
+        }
+
         let failures = 0;
         const failed = async (msg: string): Promise<boolean> => {
             await lib.std.print(msg);
@@ -229,7 +237,8 @@ export default class Login {
                 }
 
                 // 3. SUCCESS! Setup session
-                await lib.std.print(`\nWelcome to TSIX, ${username}!\n`);
+                // With `--command` the output is the command's only: no banner.
+                if (command === null) await lib.std.print(`\nWelcome to TSIX, ${username}!\n`);
                 if (defaultRoot) {
                     await lib.std.print(
                         "\x1b[1;33m⚠️  root is still using the default password. Change it now with `passwd`.\x1b[0m\n",
@@ -238,10 +247,10 @@ export default class Login {
 
                 // 3.1 Display MOTD (ASCII Banner & Random Phrase)
                 try {
-                    const banner = await lib.fs.readFile("/etc/motd");
+                    const banner = command === null ? await lib.fs.readFile("/etc/motd") : null;
                     if (banner) await lib.std.print(banner + "\n");
 
-                    const phrasesJson = await lib.fs.readFile("/etc/motd.json");
+                    const phrasesJson = command === null ? await lib.fs.readFile("/etc/motd.json") : null;
                     if (phrasesJson) {
                         const phrases = JSON.parse(phrasesJson);
                         if (Array.isArray(phrases) && phrases.length > 0) {
@@ -280,7 +289,9 @@ export default class Login {
                 await lib.shell.chdir(home);
 
                 // 4. Exec Shell
-                const result = await lib.shell.exec(userShell);
+                const result = command === null
+                    ? await lib.shell.exec(userShell)
+                    : await lib.shell.exec(userShell, ["-c", command]);
                 if (result && result.pid) {
                     await lib.std.log(`Shell spawned for user ${username.trim()} (UID ${uid}, PID ${result.pid})`, "login");
                     // Wait for shell to exit

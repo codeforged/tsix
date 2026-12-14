@@ -1,8 +1,8 @@
 export enum TSSHOpcode {
-    HANDSHAKE_REQ  = 0x01, // Client hello
+    HANDSHAKE_REQ  = 0x01, // Client hello (payload "v2" dari klien v2)
     HANDSHAKE_RESP = 0x02, // Server PubKey & Fingerprint
     KEY_EXCHANGE    = 0x03, // Client Encrypted SessionKey
-    CONNECT_REQ    = 0x04, // Request TTY (server selalu menjalankan /bin/login.js; payload diabaikan)
+    CONNECT_REQ    = 0x04, // Request TTY (server selalu menjalankan /bin/login.js; payload hanya v2, lihat TSSHConnectRequest)
     CONNECT_ACK    = 0x05, // Connection Accepted
     DATA           = 0x06, // Terminal I/O Stream
     RESIZE         = 0x07, // Window Resize (SIGWINCH)
@@ -79,4 +79,59 @@ export class TSSHProtocol {
         const payload = buf.subarray(4, 4 + length);
         return { opcode, channel, payload };
     }
+}
+
+/**
+ * Protocol versions, negotiated by the client's first packet:
+ *   - v2 client: HANDSHAKE_REQ payload "v2". A v2 server appends "::v2:<nonce>"
+ *     to HANDSHAKE_RESP and both sides bind the session key to that nonce.
+ *   - v1 client: empty payload. It gets the old reply, byte for byte.
+ *   - v1 server: ignores the payload, so a v2 client sees no nonce and uses v1.
+ */
+export const TSSH_V2 = "v2";
+
+export interface TSSHServerHello {
+    publicKey: string;
+    fingerprint: string;
+    /** "" = the server speaks v1. */
+    nonce: string;
+}
+
+export function parseServerHello(payload: Buffer | string): TSSHServerHello {
+    const [publicKey, fingerprint = "", version = ""] = payload.toString().split("::");
+    const nonce = version.startsWith(`${TSSH_V2}:`) ? version.slice(TSSH_V2.length + 1) : "";
+    return { publicKey, fingerprint: fingerprint.trim(), nonce };
+}
+
+/**
+ * Optional CONNECT_REQ payload (JSON), v2 sessions only. Both fields only
+ * pre-fill /bin/login: the password is still asked, and `command` runs after
+ * privileges are dropped.
+ */
+export interface TSSHConnectRequest {
+    user?: string;
+    command?: string;
+}
+
+const CONNECT_USER = /^[A-Za-z_][A-Za-z0-9_.-]{0,31}$/;
+const CONNECT_COMMAND_MAX = 4096;
+
+export function encodeConnectRequest(req: TSSHConnectRequest): string {
+    return req.user || req.command ? JSON.stringify(req) : "";
+}
+
+/** Invalid input or fields are dropped, which leaves a normal login session. */
+export function decodeConnectRequest(text: string | null | undefined): TSSHConnectRequest {
+    let data: any;
+    try {
+        data = JSON.parse(text || "{}");
+    } catch {
+        return {};
+    }
+    const req: TSSHConnectRequest = {};
+    if (typeof data?.user === "string" && CONNECT_USER.test(data.user)) req.user = data.user;
+    if (typeof data?.command === "string" && data.command && data.command.length <= CONNECT_COMMAND_MAX) {
+        req.command = data.command;
+    }
+    return req;
 }

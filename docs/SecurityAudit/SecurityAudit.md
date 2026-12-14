@@ -117,6 +117,13 @@ of the protection the network layer gives. *Limit:* on the ESP firmware and in t
 dashboard app, incoming session messages rely on the MQTNL2 network layer for replay
 protection.
 
+**Remote shell sessions bound to the server (TSSH v2).** When both ends are current, the
+session key is tied to a fresh value chosen by the server, so a recorded session cannot be
+replayed into a new one. A single remote command (`tssh user@host command`) is only
+accepted this way, and runs only after the normal password login, with that user's
+privileges. *Limit:* older clients are still accepted unless the daemon is started with
+`--require-v2`, and their sessions do not get this protection.
+
 **Dashboard pairing with a pinned server key.** A dashboard client is configured with a
 dashboard code that carries the fingerprint of the server's key; the app checks the
 server against it before sending anything derived from the PIN, and the PIN travels only
@@ -364,6 +371,7 @@ wrong; it is the set of habits that make a project worth trusting over time.
 
 | Date | Version | Change |
 |---|---|---|
+| 2026-12-14 | 1.5 | Added remote shell sessions bound to the server (TSSH v2) to section 4, including remote commands behind the password login, checked between real nodes. |
 | 2026-12-08 | 1.4 | Added two kernel permission checks to section 4 (parent-directory search permission, restricted traffic capture); the capture restriction is checked on a real node, the directory check not yet in interactive use. Clarified that a private broker is optional and that ESP devices cannot log in to one yet. |
 | 2026-11-29 | 1.3 | Brought up to date with the first protocol revision: MQTNL2 network layer, session replay protection, dashboard handshake v2, and secrets moved from the host into TSIX. Corrected the NetFS, sandbox, local IPC, and CI statements in section 4 and added their limits. Scope now names the parts of the firmware library that were reviewed, and the threat model includes dashboard clients. Release gates and user advice updated. |
 | 2026-11-29 | 1.2 | Added section 4, "Defense in depth: what TSIX does protect today" — implemented, user-verifiable behaviours with their limits; renumbered following sections. |
