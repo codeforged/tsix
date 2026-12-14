@@ -4,6 +4,23 @@
 
 ---
 
+## 2026-12-14
+
+### Job cron tidak lagi menumpuk sebagai proses EXITED
+
+- **Versi:** kernel `0.4.3.20261214.1`; base-system `0.5.5`; procutils `1.0.1`; scheduler `1.0.1`.
+- **Perubahan:** `crond` menunggu tiap job dengan `waitpid` sehingga PCB-nya dibuang saat job selesai.
+  `waitpid` pada proses tanpa TTY tidak lagi menjadikannya foreground TTY1. `ps` menyembunyikan
+  proses EXITED yang lebih dari 1 jam (`ps --exited` menampilkan semua).
+- **Perhatian:** `scheduler 1.0.1` membutuhkan `base-system 0.5.5`. Restart setelah upgrade.
+- **Oleh:** Claude · **Laporan:** andriansah
+
+### Komentar `#` di prompt `tsh`, dan pesan `grep` untuk file yang tidak ada
+
+- **Versi:** base-system `0.5.6`; coreutils `1.1.4`.
+- **Perubahan:** `tsh` membuang komentar `#` juga pada perintah yang diketik di prompt. `grep` pada
+  file yang tidak ada mencetak `No such file or directory`.
+
 ## 2026-12-11
 
 ### Firewall paket masuk dan klien tssh untuk Node
