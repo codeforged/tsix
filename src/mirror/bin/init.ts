@@ -174,7 +174,7 @@ export default class Init {
                             `${ok} [INIT] Catatan: /etc/rc.local (skrip) DAN /etc/rc.local.js (legacy) sama-sama dijalankan — hapus .js setelah migrasi selesai.\n`,
                         );
                     }
-                    await lib.std.print(`${ok} [INIT] Executing startup scripts (/etc/rc.local)...\n`);
+                    await lib.std.print(`${ok} [INIT] Executing startup scripts (${rcLocalPath})...\n`);
                     const result = await lib.shell.exec(rcLocalPath, [], undefined, undefined, undefined);
                     if (result) {
                         // Wait for rc.local to complete
@@ -185,7 +185,7 @@ export default class Init {
                             await lib.std.print(`Init: Warning - rc.local exited with code ${exitCode}\n`);
                         }
                     }
-                } else {
+                } else if (!this.rcScriptRan) {
                     await lib.std.print(`${ok} [INIT] No startup scripts found (skipping /etc/rc.local).\n`);
                 }
             } catch (e: any) {
