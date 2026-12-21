@@ -136,7 +136,12 @@ export default class TSSHDaemon {
         const pkt = TSSHProtocol.unpack(payloadRaw);
 
         if (pkt) {
-          await this.handlePacket(lib, socket, sid, raw, pkt);
+          // One session's error must never take down the whole daemon.
+          try {
+            await this.handlePacket(lib, socket, sid, raw, pkt);
+          } catch (e: any) {
+            await lib.std.log(`[tsshd] ${sid}: ${e?.message ?? e}`, "tsshd");
+          }
         }
       }
 
@@ -338,7 +343,12 @@ export default class TSSHDaemon {
           const decrypted = sess.agent.securePacketIn(
             pkt.payload.toString("utf8"),
           );
-          if (decrypted) await lib.shell.write(sess.shellPid, decrypted);
+          if (!decrypted) break;
+          // login may already be gone (Ctrl+C at the password prompt) while
+          // the client is still sending; the waitpid bridge sends EXIT.
+          try {
+            await lib.shell.write(sess.shellPid, decrypted);
+          } catch (_) { }
           break;
         }
         case TSSHOpcode.RESIZE: {
@@ -370,7 +380,9 @@ export default class TSSHDaemon {
         }
         case TSSHOpcode.EXIT: {
           sess.active = false;
-          await lib.shell.kill(sess.shellPid, 9);
+          try {
+            await lib.shell.kill(sess.shellPid, 9);
+          } catch (_) { } // already exited
           try {
             await lib.pty.free(sess.ptyId);
           } catch (_) { }

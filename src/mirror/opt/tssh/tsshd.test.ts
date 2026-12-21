@@ -254,3 +254,33 @@ describe("tsshd anti-replay (SEC-09)", () => {
         expect(lib.shell.write).toHaveBeenCalledWith(42, "rm -rf /tmp/x\n");
     });
 });
+
+describe("tsshd after the login process is gone", () => {
+    // Ctrl+C at the password prompt ends login, but the client may still send
+    // packets (its SIGINT relay and raw-mode input both forward \x03).
+    const gone = async () => {
+        throw new Error("Target PID 42 not found");
+    };
+
+    async function session() {
+        const s = await connectWith("", { v2: true });
+        // Encrypt with the session's own key, as the real client does.
+        const data = () => s.d.sessions.get(s.sid).agent.securePacketOut("\x03");
+        return { ...s, data };
+    }
+
+    it("ignores input for a dead process", async () => {
+        const { lib, send, data } = await session();
+        lib.shell.write = vi.fn(gone);
+        await expect(send(TSSHOpcode.DATA, data())).resolves.toBeUndefined();
+        expect(lib.shell.write).toHaveBeenCalled();
+    });
+
+    it("still cleans up on EXIT", async () => {
+        const { lib, d, sid, send } = await session();
+        lib.shell.kill = vi.fn(gone);
+        await send(TSSHOpcode.EXIT);
+        expect(lib.pty.free).toHaveBeenCalledWith(7);
+        expect(d.sessions.has(sid)).toBe(false);
+    });
+});
