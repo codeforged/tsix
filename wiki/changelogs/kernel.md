@@ -4,6 +4,18 @@
 
 ---
 
+## 2026-12-21
+
+### `tsshd` tidak lagi mati saat klien menekan Ctrl+C di prompt password
+
+- **Versi:** tsshd `1.2.1`.
+- **Perubahan:** input atau `EXIT` untuk proses `login` yang sudah keluar diabaikan. Error dari satu
+  sesi hanya dicatat di log dan tidak lagi mematikan daemon beserta sesi lain.
+- **Perhatian:** `tsshd` yang sedang berjalan perlu di-restart setelah update.
+- **Oleh:** Claude · **Laporan:** andriansah
+
+---
+
 ## 2026-12-14
 
 ### `tssh [user@]host perintah`: jalankan satu perintah tanpa shell interaktif

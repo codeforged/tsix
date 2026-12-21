@@ -2083,7 +2083,7 @@
         },
         {
             "name": "tsshd",
-            "version": "1.2.0",
+            "version": "1.2.1",
             "description": "Daemon SSH server TSIX (dijalankan rc.local sebelum login).",
             "author": "TSIX",
             "needReboot": false,
